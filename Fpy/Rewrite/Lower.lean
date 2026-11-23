@@ -11,12 +11,14 @@ The rewrites of §5.2 on `x = round(t)` under a context `C`, after binding
 * **Special** branches on NaN, the infinities and zero before rounding;
 * **Overflow** tests `t` against the thresholds where `C` overflows, and
   otherwise rounds into `C`'s format without its bound;
+* **Underflow** tests `t` against the smallest normal `2^(exp+p−1)`, and rounds
+  into fixed point below it and into `C`'s format without `exp` above it;
 * **FloatToFixed** rounds at the fixed position `max(logb(t) − p + 1, exp)`;
 * **Scale** rounds `2⁻ᵏt` under `C` scaled by `2⁻ᵏ` and scales back; the
   draft's Rescale is the fixed-point case, rounding to an integer.
 
-Each is an `Equiv` (`equiv_special`, `equiv_overflow`, `equiv_floatToFixed`,
-`equiv_scale`).
+Each is an `Equiv` (`equiv_special`, `equiv_overflow`, `equiv_underflow`,
+`equiv_floatToFixed`, `equiv_scale`).
 
 FloatToFixed and Scale rest on two rounding identities,
 `rndUnbounded_eq_fixed` and `rndUnbounded_scale`: the integer step depends on
@@ -97,6 +99,34 @@ theorem rndUnbounded_eq_fixed {F G : FiniteFormat} {rm : RoundingMode}
       (Or.inl (by rw [he]))
     rw [he] at hG'
     rw [hG', isEven_neighbor_iff hp1 h (Or.inl rfl)]
+
+/-- For `p ≠ 1`, rounding depends on the format only through the canonical exponent. -/
+theorem rndUnbounded_congr {F G : FiniteFormat} {rm : RoundingMode}
+    (hF1 : F.p ≠ ((1 : ℕ) : Prec)) (hG1 : G.p ≠ ((1 : ℕ) : Prec)) {x : ℝ}
+    (he : G.canonicalExp x = F.canonicalExp x) (hF : ¬ F.IsUndefined rm)
+    (hG : ¬ G.IsUndefined rm) : rndUnbounded G rm x hG = rndUnbounded F rm x hF := by
+  let H : FiniteFormat :=
+    ⟨{ F.toFormat with p := ⊤, exp := ((F.canonicalExp x : ℤ) : QExp) }, .inr (by simp),
+      by simp⟩
+  have hH : ¬ H.IsUndefined rm := fun h => p_ne_one_of_top rfl h.1
+  exact (rndUnbounded_eq_fixed hG1 rfl (by rw [he]) hG hH).symm.trans
+    (rndUnbounded_eq_fixed hF1 rfl rfl hF hH)
+
+/-- Below the smallest normal `2^(e+p−1)`, the canonical exponent is `e`. -/
+theorem canonicalExp_of_lt {F : FiniteFormat} {p : ℕ} {e : ℤ} (hp : F.p = p)
+    (he : F.exp = (e : QExp)) {y : ℝ} (hy : |y| < 2 ^ (e + p - 1)) : F.canonicalExp y = e := by
+  rcases eq_or_ne y 0 with rfl | hy0
+  · exact canonicalExp_zero F he
+  have := (Int.lt_zpow_iff_log_lt one_lt_two (abs_pos.mpr hy0)).mp (by exact_mod_cast hy)
+  exact canonicalExp_subnormal hp he hy0 (by omega)
+
+/-- From the smallest normal `2^(e+p−1)` up, the canonical exponent is `log₂|y| + 1 − p`. -/
+theorem canonicalExp_of_le {F : FiniteFormat} {p : ℕ} {e : ℤ} (hp : F.p = p)
+    (he : F.exp = (e : QExp)) {y : ℝ} (hy : 2 ^ (e + p - 1) ≤ |y|) :
+    F.canonicalExp y = Int.log 2 |y| + 1 - p := by
+  have hy0 : y ≠ 0 := abs_pos.mp ((zpow_pos two_pos _).trans_le hy)
+  have := (Int.zpow_le_iff_le_log one_lt_two (abs_pos.mpr hy0)).mp (by exact_mod_cast hy)
+  exact canonicalExp_closed hp hy0 (by rw [he]; exact_mod_cast (by omega : e ≤ _))
 
 /-! ### Scaling a format by `2⁻ᵏ`
 
@@ -234,6 +264,27 @@ theorem round_of_not_overflows {c c' : RoundCtx} (hF : c'.F = c.F.unbounded) (hr
   rw [round_unbounded hF hrm, round_finite, if_pos]
   by_contra hb
   exact h ⟨_, rndUnbounded_satisfies c.F c.rm y c.defined, hb⟩
+
+/-- `c'` has `c`'s bound, mode and overflow values, so it differs at most in `p` and
+`exp`. -/
+structure Regrid (c c' : RoundCtx) : Prop where
+  b : c'.F.b = c.F.b
+  rm : c'.rm = c.rm
+  O : c'.O.map = c.O.map
+
+/-- Contexts that differ only in `p ≠ 1` and `exp` agree on `y` where they give it the
+same canonical exponent. -/
+theorem Regrid.round {c c' : RoundCtx} (h : c.Regrid c') (hp1 : c.F.p ≠ ((1 : ℕ) : Prec))
+    (hp1' : c'.F.p ≠ ((1 : ℕ) : Prec)) {y : ℝ}
+    (he : c'.F.canonicalExp y = c.F.canonicalExp y) :
+    c'.round (.finite y) = c.round (.finite y) := by
+  obtain ⟨F', S', O', rm', h'⟩ := c'
+  obtain ⟨hb, hrm, hO⟩ := h
+  simp only at hb hrm hO hp1' he
+  subst hrm
+  rw [round_finite, round_finite]
+  dsimp only
+  rw [hb, hO, rndUnbounded_congr hp1 hp1' he c.defined h']
 
 /-- FloatToFixed on contexts: `c'` rounds into the fixed-point format at `y`'s
 canonical exponent in `c`'s format, with `c`'s mode. -/
@@ -473,6 +524,66 @@ theorem equiv_overflow {C C' : Val} {c c' : RoundCtx} {ce : Expr (fpy decode)} {
       exact .assign .num
   · obtain ⟨_, he⟩ := hs.ite_guard
     obtain ⟨u, ht⟩ := num_of_cmp he
+    exact ⟨_, exec_round hC ht⟩
+
+/-! ### Underflow -/
+
+/-- **Underflow**: `[C] x = round(t) ⇝ if −θ < t and t < θ then with C_s in x = round(t)
+else with C_n in x = round(t)`, `θ = 2^(e+p−1)`, where `C` rounds into `𝒜(p, e, b)` with
+`p ≠ 1`, `C_s` into `𝒜(∞, e, b)`, and `C_n` into `𝒜(p, −∞, b)` with `C`'s special values;
+all three share `b`, the mode and the overflow values. -/
+theorem equiv_underflow {C Cs Cn : Val} {c cs cn : RoundCtx} {es en : Expr (fpy decode)}
+    {x t : Var} {p : ℕ} {e : ℤ} (hC : C.rnd (fpy decode) = some c.round) (hp : c.F.p = p)
+    (hp1 : p ≠ 1) (he : c.F.exp = (e : QExp)) (hes : Denotes Φ es Cs)
+    (hCs : Cs.rnd (fpy decode) = some cs.round) (hcs : c.Regrid cs) (hsp : cs.F.p = ⊤)
+    (hse : cs.F.exp = (e : QExp)) (hen : Denotes Φ en Cn)
+    (hCn : Cn.rnd (fpy decode) = some cn.round) (hcn : c.Regrid cn) (hnp : cn.F.p = p)
+    (hne : cn.F.exp = ⊥) (hnS : cn.S.map = c.S.map) :
+    Equiv Φ X Γ (some C) (.assign x (.arithOp .round [.var t]))
+      (.ite (.exactOp .and [.exactOp .lt [.num (.finite (-2 ^ (e + p - 1))), .var t],
+          .exactOp .lt [.var t, .num (.finite (2 ^ (e + p - 1)))]])
+        (.withCtx es (.assign x (.arithOp .round [.var t])))
+        (.withCtx en (.assign x (.arithOp .round [.var t])))) := by
+  have hp1' : c.F.p ≠ ((1 : ℕ) : Prec) := by rw [hp]; exact_mod_cast hp1
+  refine Equiv.of_fwd (fun σ C₀ o _ hκ hs => ?_) (fun σ C₀ o' _ hκ hs => ?_) <;>
+    obtain rfl := hκ C rfl
+  · obtain ⟨u, ht, rfl⟩ := exec_round_inv hC hs
+    refine ⟨.normal (σ.update x (.num (c.round u))), ?_, Store.Agree.refl _⟩
+    have hg : Eval Φ σ C (.exactOp .and [.exactOp .lt [.num (.finite (-2 ^ (e + p - 1))), .var t],
+        .exactOp .lt [.var t, .num (.finite (2 ^ (e + p - 1)))]])
+        (.bool (Num.lt (.finite (-2 ^ (e + p - 1))) u && Num.lt u (.finite (2 ^ (e + p - 1))))) :=
+      .exact (.cons (.exact (.cons .num (.cons (.var ht) .nil)) rfl)
+        (.cons (.exact (.cons (.var ht) (.cons .num .nil)) rfl) .nil)) rfl
+    cases hb : (Num.lt (.finite (-2 ^ (e + p - 1))) u && Num.lt u (.finite (2 ^ (e + p - 1))))
+    · rw [hb] at hg
+      refine .iteFalse hg ?_
+      have : cn.round u = c.round u := by
+        rcases u with y | s
+        · refine hcn.round hp1' (by rw [hnp]; exact_mod_cast hp1) ?_
+          have hy : 2 ^ (e + p - 1) ≤ |y| := by
+            rw [le_abs']
+            simp only [Num.lt, Bool.and_eq_false_iff, decide_eq_false_iff_not, not_lt] at hb
+            rcases hb with hb | hb
+            · exact .inl (by linarith)
+            · exact .inr hb
+          rw [canonicalExp_of_le hp he hy,
+            canonicalExp_expBot hnp hne (abs_pos.mp ((zpow_pos two_pos _).trans_le hy))]
+        · simp only [RoundCtx.round_special, hnS]
+      rw [← this]
+      exact .withCtx ((hen σ Cn).mpr rfl) (Val.isCtx_of_rnd hCn) (exec_round hCn ht)
+    · rw [hb] at hg
+      refine .iteTrue hg ?_
+      rcases u with y | (⟨_ | _⟩ | _)
+      · simp only [Num.lt, Bool.and_eq_true, decide_eq_true_eq] at hb
+        have hy : |y| < 2 ^ (e + p - 1) := abs_lt.mpr hb
+        rw [← hcs.round hp1' (p_ne_one_of_top hsp)
+          (by rw [canonicalExp_pTop hsp hse, canonicalExp_of_lt hp he hy])]
+        exact .withCtx ((hes σ Cs).mpr rfl) (Val.isCtx_of_rnd hCs) (exec_round hCs ht)
+      all_goals simp [Num.lt] at hb
+  · obtain ⟨_, hg⟩ := hs.ite_guard
+    obtain ⟨u, ht⟩ : ∃ u, σ t = some (.num u) := by
+      cases hg with
+      | exact hl _ => cases hl with | cons ha _ => exact num_of_cmp (s := true) ha
     exact ⟨_, exec_round hC ht⟩
 
 /-- A quantum exponent as a number, with `⊥` as `−∞`. -/

@@ -14,31 +14,31 @@ fresh `t`. `F_C = A(p, exp, b, S)`, and `Fixed(n, rm)` is `A(∞, n, ∞, ∅)`.
 
 | # | Name | Kind | Unlocks | Lean basis |
 | --- | --- | --- | --- | --- |
-| 1 | Normal | lower | static contexts on both sides of the subnormal boundary; FTZ targets | Overflow's machinery |
+| 1 | Underflow | lower | static contexts on both sides of the subnormal boundary; FTZ targets | **mechanized**: `equiv_underflow` |
 | 2 | FixedToFloat | lower⁻¹ | **dropped** as written; only the semantic and binade variants are of use | `rndUnbounded_eq_fixed`, read backwards |
 | 3 | ModeLower | lower | RTO and other modes from `floor` alone | **mechanized**: `equiv_modeToRTN`, `equiv_modeToRTZ` |
 | 4 | TestThrough | branch | tests on `round(t)` move to `t` (`ftz`) | `overflows_iff_of_threshold` |
 | 5 | Scale | lower | Rescale for any `p` and any (dynamic) `k` | **mechanized**: `equiv_scale` (static `k`) |
 | 6 | Translate | lower | rounds only the unaligned part; with 2, gives the magic-number trick | new, easy |
-| 7 | Retarget | context | Elim and Insert as instances; static Overflow and Normal | `equiv_reround` (exists) |
+| 7 | Retarget | context | Elim and Insert as instances; static Overflow and Underflow | `equiv_reround` (exists) |
 | 8 | Mirror | lower | RTP from RTN; rounding only `t ≥ 0` | `RoundsFinite.neg_*` |
 | 9 | Algebra | exact | factor out a shared `2ⁿ`; reassociate to fit native types | new |
 | 10 | Enumerate | context | a runtime context drawn from a finite set becomes a few static ones | refinement |
 | 11 | Meet / Fuse | merge | merges two roundings into one | `roundsRTZ_RTZ_finite`, … |
 | 12 | Case / Prune / Const | structural | Special and Overflow become corollaries | — |
 
-Normal, ModeLower and TestThrough are the strongest. Each closes a gap the draft
+Underflow, ModeLower and TestThrough are the strongest. Each closes a gap the draft
 itself shows (Triton's flushed subnormals, Split's RTO example, `cdna2`'s `ftz`).
 
 ## Lowering a rounding
 
-### 1. Normal (unfolding subnormals)
+### 1. Underflow (splitting off subnormals)
 
 | C | s | s′ | φ |
 | --- | --- | --- | --- |
 | C | `x = round(e)` | `if abs(t) < 2^(exp+p−1) then with Fixed(exp, rm) in x = round(t)`<br>`else with C_N in x = round(t)` | `F_C = A(p, exp, ∞, S)`, `1 < p < ∞`; `C_N` is `C` with `exp = −∞` |
 
-This is the dual of Overflow: Overflow removes `b`, and Normal removes `exp`.
+This is the dual of Overflow: Overflow removes `b`, and Underflow removes `exp`.
 The threshold does not depend on the mode, unlike Overflow's, because the
 canonical exponent is a function of `|t|` alone. NaN and `±∞` fall to the
 `else` branch, which keeps `S`, so Special is not needed first. A bounded `F_C`
@@ -46,9 +46,33 @@ also works if both branches keep `b`.
 
 - Both branches have static contexts. The subnormal branch goes straight to
   Scale with no `logb`, so FloatToFixed is needed only on the normal side.
+- Mechanized as `equiv_underflow`, with the test `−θ < t and t < θ` (exact, no
+  `abs`) and any shared `b`. It rests on `rndUnbounded_congr`: for `p ≠ 1`, rounding
+  depends on the format only through the canonical exponent.
 - The normal branch can use native operations that flush subnormals. §7.1.2
   reports that Triton flushes FP32 subnormals by default, which broke the FMA
-  chain; Normal makes that hazard explicit and checkable.
+  chain; Underflow makes that hazard explicit and checkable.
+
+**Relation to FloatToFixed.** FloatToFixed's `max` is Underflow's branch:
+`logb(t) − p + 1 < exp` iff `|t| < 2^(exp+p−1)`. So FloatToFixed with a finite `exp`
+factors into three steps:
+
+1. Underflow. The subnormal branch is `Fixed(exp)`.
+2. FloatToFixed with `exp = −∞` on the normal branch: `n = logb(t) − p + 1`, with no
+   `max`. The guard rules out `t = 0`.
+3. A branch join. Both branches end in `with Fixed(m) in x = round(t)`, so
+   `if c then (m = a; s) else (m = b; s)` becomes `m = (c ? a : b); s`, and
+   `c ? exp : logb(t) − p + 1` is the `max`. This is Case (12) run backwards.
+
+| Underflow, then FloatToFixed | FloatToFixed directly |
+| --- | --- |
+| one branch | no branch (SIMD, GPU) |
+| subnormal side static: Scale with `k = exp` applies | `n` is data-dependent everywhere |
+| no `max` | `max` |
+
+So FloatToFixed has two variants: `exp = −∞` is the primitive, and the finite one is
+the composite above. `equiv_floatToFixed` covers both but emits `max(…, −inf)` when
+`exp = ⊥` (`qexpNum`), which a split statement would drop.
 
 ### 2. FixedToFloat (converse of FloatToFixed)
 
@@ -117,7 +141,7 @@ Every mode returns `RD(t)` or `RU(t)` (faithfulness). `sel_rm` is an exact test:
   it, and condition refinement narrows `t` instead of `r`.
 - `ftz` (`cdna2`, on every product and partial sum): after this rewrite, the
   flush branch needs no rounding. In the other branch `|t| ≥ τ`, so no result is
-  subnormal, and Retarget (7) gives Normal's static `C_N` with no branch.
+  subnormal, and Retarget (7) gives Underflow's static `C_N` with no branch.
 - Caveat: tests on `abs(r)` need a symmetric mode. Directed modes need a
   threshold per sign, as in the fixed Overflow.
 
@@ -173,7 +197,7 @@ states this rule. New instances:
 
 - **Static Overflow.** If `op♯` cannot reach either threshold, drop `b` with no
   branch.
-- **Static Normal.** If `op♯` is subnormal-free, drop `exp`.
+- **Static Underflow.** If `op♯` is subnormal-free, drop `exp`.
 - **Drop a special-map entry** that `op♯` cannot reach.
 - **Change the mode by sign**: RTZ = RTN on `t ≥ 0` (`toNegative_iff_toZero_of_nonneg`).
   This needs sign information, which `A`'s symmetric bound lacks. Finite sets
@@ -248,7 +272,7 @@ They decompose the existing rewrites:
 | --- | --- |
 | Special | Case on `isnan`, `== ±∞`, `== 0`, then Const in each branch |
 | Overflow | Case on the thresholds, then Const (`ovf±`) and Retarget (drop `b`) |
-| Normal | Case, then Retarget in each branch |
+| Underflow | Case, then Retarget in each branch |
 
 The compiler could then invent case splits of its own, such as by binade for the
 trick below. This decomposition exposes two gaps:
@@ -277,7 +301,7 @@ confirms it for RTN, RTP and RTO; RTZ fails, as Translate predicts.
 ## Where these fit in §6's phase order
 
 ```
-Elim → Split/Insert → [Fuse, Meet, Algebra] → Special → Overflow → Normal
+Elim → Split/Insert → [Fuse, Meet, Algebra] → Special → Overflow → Underflow
      → FloatToFixed → Scale → [ModeLower, Mirror] (if the target lacks rm)
 Enumerate, TestThrough: before analysis or between passes; they improve formats
 Retarget: wherever a later rewrite's condition fails only because C is too specific

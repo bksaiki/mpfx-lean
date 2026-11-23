@@ -109,6 +109,9 @@ The claim is each rewrite on its own. Not mechanized:
   rounding into `𝒜(∞, n, ∞)` under any mode is a rounding toward `−∞` (resp.
   zero) and an exact test choosing between the two neighbours; the parity modes
   also round at `2ⁿ⁺¹`. `equiv_modeToRTN`, `equiv_modeToRTZ`.
+- **Underflow** (beyond the draft, by the owner's choice): the dual of Overflow;
+  below `2^(exp+p−1)` round into `𝒜(∞, exp, b)`, otherwise into `𝒜(p, −∞, b)`.
+  `equiv_underflow`.
 
 - **Same Lake package**, as a second `lean_lib`. Reopen if FPy needs its own
   Mathlib or toolchain, or should be published apart from Mpfx.
