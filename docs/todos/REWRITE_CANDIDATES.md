@@ -2,7 +2,7 @@
 
 Exploration, not a plan. Each candidate below is a general identity in the
 style of §5. None is in the draft, so none is mechanized except Scale, which
-replaces Rescale (`equiv_scale`) (see FPY_PLAN's
+replaces Rescale (`equiv_scale`), and ModeLower, as ModeToRTN and ModeToRTZ (see FPY_PLAN's
 "mechanize only what the draft states"). The rounding identities were checked
 with a random exact-rational test (20k cases over all seven modes), not proved.
 Where a side condition is marked *necessary*, dropping it gave counterexamples.
@@ -15,8 +15,8 @@ fresh `t`. `F_C = A(p, exp, b, S)`, and `Fixed(n, rm)` is `A(∞, n, ∞, ∅)`.
 | # | Name | Kind | Unlocks | Lean basis |
 | --- | --- | --- | --- | --- |
 | 1 | Normal | lower | static contexts on both sides of the subnormal boundary; FTZ targets | Overflow's machinery |
-| 2 | FixedToFloat | lower⁻¹ | data-dependent `Fixed(logb(t) − c)` becomes a static float (CDNA3 bound) | `rndUnbounded_eq_fixed`, read backwards |
-| 3 | ModeLower | lower | RTO and other modes from `floor` alone | `toNegative_floor`, `IsFaithfulRound.eq_or_eq`, `Ulp.lean` |
+| 2 | FixedToFloat | lower⁻¹ | **dropped** as written; only the semantic and binade variants are of use | `rndUnbounded_eq_fixed`, read backwards |
+| 3 | ModeLower | lower | RTO and other modes from `floor` alone | **mechanized**: `equiv_modeToRTN`, `equiv_modeToRTZ` |
 | 4 | TestThrough | branch | tests on `round(t)` move to `t` (`ftz`) | `overflows_iff_of_threshold` |
 | 5 | Scale | lower | Rescale for any `p` and any (dynamic) `k` | **mechanized**: `equiv_scale` (static `k`) |
 | 6 | Translate | lower | rounds only the unaligned part; with 2, gives the magic-number trick | new, easy |
@@ -27,9 +27,8 @@ fresh `t`. `F_C = A(p, exp, b, S)`, and `Fixed(n, rm)` is `A(∞, n, ∞, ∅)`.
 | 11 | Meet / Fuse | merge | merges two roundings into one | `roundsRTZ_RTZ_finite`, … |
 | 12 | Case / Prune / Const | structural | Special and Overflow become corollaries | — |
 
-The first four candidates are the strongest. Each closes a gap the draft itself
-shows (§7.2's CDNA3 bound, Split's RTO example, `cdna2`'s `ftz`, and Triton's
-flushed subnormals).
+Normal, ModeLower and TestThrough are the strongest. Each closes a gap the draft
+itself shows (Triton's flushed subnormals, Split's RTO example, `cdna2`'s `ftz`).
 
 ## Lowering a rounding
 
@@ -46,7 +45,7 @@ canonical exponent is a function of `|t|` alone. NaN and `±∞` fall to the
 also works if both branches keep `b`.
 
 - Both branches have static contexts. The subnormal branch goes straight to
-  Rescale with no `logb`, so FloatToFixed is needed only on the normal side.
+  Scale with no `logb`, so FloatToFixed is needed only on the normal side.
 - The normal branch can use native operations that flush subnormals. §7.1.2
   reports that Triton flushes FP32 subnormals by default, which broke the FMA
   chain; Normal makes that hazard explicit and checkable.
@@ -62,12 +61,19 @@ which digit-bound analysis states directly (`val(logb(e)) = msb(e)`). A second
 instance applies when `fmt(t)` lies in a single binade: then `Fixed(n)` with a
 constant `n` is rounding into a `p`-digit float.
 
-- This turns a data-dependent context into a static one, so format inference
-  bounds the result by `A(p, exp, ∞)` instead of `R*`.
-- §7.2: the six CDNA3 designs "round the final sum at a position computed from
-  the sum itself" and get no maximum bound (0%). If that position has this form,
-  the rounding is a float rounding and both the bound and its lowering follow.
-  I have not checked CDNA3's actual specification.
+**Dropped as written.** The left-hand side matches only the exact text that
+FloatToFixed produces. A hand-written specification would almost never contain
+it, since nobody writes the `max` with `exp`, least of all `max(…, −∞)`. So the
+rule can only undo FloatToFixed. The two variants above are different rewrites:
+
+- **Semantic variant.** This is the only form that could reach the §7.2 CDNA3
+  designs, which "round the final sum at a position computed from the sum
+  itself" and get no maximum bound. It needs digit-bound analysis to feed rewrite
+  conditions, because format inference cannot relate `n` to `t`. That is a large
+  change, and it is worth making only if CDNA3's specification computes the
+  position from `logb` of the sum. That has not been checked.
+- **Binade variant.** It is used only by the magic-number trick, and it needs
+  Translate (6).
 
 ### 3. ModeLower (each mode from `floor`)
 
@@ -85,12 +91,18 @@ Every mode returns `RD(t)` or `RU(t)` (faithfulness). `sel_rm` is an exact test:
 
 - No hardware rounds to odd, yet §5.1's own Split example ("FP32 under RNE
   equals FP64 under RTO, then FP32") needs an RTO intermediate. After
-  FloatToFixed and Rescale, ModeLower reduces RTO to `floor` plus a parity test.
+  FloatToFixed and Scale, ModeLower reduces RTO to `floor` plus a parity test.
   This closes the gap in the draft's own example.
 - It also covers targets with only one rounding primitive: integer conversion
   (RTZ), or Triton's FP16 (nearest only).
 - Caveat: `t − f` is exact under `R`, but a native datatype must still hold it,
   and Insert decides that.
+- Mechanized in two forms, `equiv_modeToRTN` (base `floor`) and
+  `equiv_modeToRTZ` (base `trunc`: `g ± q` away from zero), for any `n` and finite
+  `t`. Parity is a second base rounding at `2q`, `fEven` (`gEven`): the base
+  result is even exactly when it equals that, so the parity modes need no other
+  primitive. The tests are `roundsUp` and `roundsAway` (`RoundsUp`, `RoundsAway`
+  over ℝ).
 
 ### 4. TestThrough (moving a comparison through a rounding)
 
@@ -115,16 +127,16 @@ Every mode returns `RD(t)` or `RU(t)` (faithfulness). `sel_rm` is an exact test:
 | --- | --- | --- | --- |
 | C | `x = round(e)` | `with R in u = 2⁻ᵏ * t; with C_k in r = round(u); with R in x = 2ᵏ * r` | `C_k` is `C` scaled by `2⁻ᵏ`: `A(p, exp − k, b·2⁻ᵏ, S)`, with maps scaled |
 
-Rescale is the case `p = ∞`, `k = exp`. The identity holds for finite `p` and
+The draft's Rescale is the case `p = ∞`, `k = exp`. The identity holds for finite `p` and
 every mode, including the parity modes, because scaling leaves the significand
 unchanged. `k` may be data-dependent.
 
 - Mechanized as `equiv_scale` for any defined `A(p, exp, b, S)`, every mode and
   every integer `k` (`rndUnbounded_scale`, via `isOdd_scale`). It replaces
-  Rescale.
+  `equiv_rescale`.
 - A `k` computed at run time is not stated by the current `Equiv`, which needs a
   known `C` and a `C₀` that `Denotes`. This is the same obstacle as chaining
-  Rescale after FloatToFixed (FPY_PLAN).
+  Scale after FloatToFixed (FPY_PLAN).
 - A context with a data-dependent exponent field, such as block floating point
   or a shared exponent (`A(p, e_blk − c)`), becomes the static `A(p, −c)` applied
   to a scaled value. That static context can then be lowered natively or split.
@@ -146,7 +158,7 @@ The condition depends on the mode, and each condition is *necessary*:
 
 - Read right to left, `round(a + t)` becomes `a + round(t)`, so only the
   unaligned part is rounded, and that part may fit a narrower native type.
-- With FixedToFloat (2), it gives the **magic-number trick** (below).
+- With the binade variant of FixedToFloat (2), it gives the **magic-number trick** (below).
 
 ## Changing the context
 
@@ -203,7 +215,7 @@ For symmetric modes there is also an absolute-value form:
 The formats must exclude the special values because IEEE special rules break
 associativity and distributivity (`∞ − ∞`, `0 · ∞`).
 
-- **Factor.** `Σ 2ⁿ·rᵢ ⇝ 2ⁿ·Σ rᵢ`. After Rescale, Fig. 2's loop does
+- **Factor.** `Σ 2ⁿ·rᵢ ⇝ 2ⁿ·Σ rᵢ`. After Scale, Fig. 2's loop does
   `s += up * t` in `double`. Factored, it is an `int64` sum and one scaling.
 - **Reassociate** so that each partial sum stays Insert-able into a native type.
 - Needs a list-level form for `sum`.
@@ -253,20 +265,20 @@ Consider `[Fixed(n, RNE)] x = round(t)` with `|t| < 2^(51+n)` and
 
 1. **Translate** with `a = M`. `M·2⁻ⁿ` is even, so the parity condition holds:
    `u = t + M; r = round(u); x = r − M`.
-2. **FixedToFloat**, binade instance. `u ∈ [2^(52+n), 2^(53+n))`, so
+2. **FixedToFloat**, binade variant. `u ∈ [2^(52+n), 2^(53+n))`, so
    `Fixed(n, RNE)` on `u` is FP64 under RNE.
 3. **Fuse** with `C′ = R`: `with FP64(RNE) in r = t + M`.
 4. **Insert**: `x = r − M` is exact in FP64.
 
 The result is two native adds, with no scaling and no integer conversion. Unlike
-Rescale, it works when `2⁻ⁿt` would overflow an integer type. The test also
+Scale, it works when `2⁻ⁿt` would overflow an integer type. The test also
 confirms it for RTN, RTP and RTO; RTZ fails, as Translate predicts.
 
 ## Where these fit in §6's phase order
 
 ```
 Elim → Split/Insert → [Fuse, Meet, Algebra] → Special → Overflow → Normal
-     → FloatToFixed → [Scale | Rescale] → [ModeLower, Mirror] (if the target lacks rm)
-FixedToFloat, Enumerate, TestThrough: before analysis or between passes; they improve formats
+     → FloatToFixed → Scale → [ModeLower, Mirror] (if the target lacks rm)
+Enumerate, TestThrough: before analysis or between passes; they improve formats
 Retarget: wherever a later rewrite's condition fails only because C is too specific
 ```

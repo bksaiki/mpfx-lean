@@ -105,6 +105,10 @@ The claim is each rewrite on its own. Not mechanized:
   `equiv_scale` rounds `2⁻ᵏt` under `C` scaled by `2⁻ᵏ` for any format and
   integer `k`; the draft's Rescale is the case `C = Fixed(k, rm)`. Reopen if the
   draft keeps Rescale as printed.
+- **ModeToRTN and ModeToRTZ** (beyond the draft, by the owner's choice): a
+  rounding into `𝒜(∞, n, ∞)` under any mode is a rounding toward `−∞` (resp.
+  zero) and an exact test choosing between the two neighbours; the parity modes
+  also round at `2ⁿ⁺¹`. `equiv_modeToRTN`, `equiv_modeToRTZ`.
 
 - **Same Lake package**, as a second `lean_lib`. Reopen if FPy needs its own
   Mathlib or toolchain, or should be published apart from Mpfx.
