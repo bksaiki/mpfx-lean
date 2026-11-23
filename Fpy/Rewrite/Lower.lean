@@ -12,15 +12,15 @@ The rewrites of §5.2 on `x = round(t)` under a context `C`, after binding
 * **Overflow** tests `t` against the thresholds where `C` overflows, and
   otherwise rounds into `C`'s format without its bound;
 * **FloatToFixed** rounds at the fixed position `max(logb(t) − p + 1, exp)`;
-* **Rescale** rounds `2⁻ᵏt` to an integer and scales back.
+* **Scale** rounds `2⁻ᵏt` under `C` scaled by `2⁻ᵏ` and scales back; the
+  draft's Rescale is the fixed-point case, rounding to an integer.
 
 Each is an `Equiv` (`equiv_special`, `equiv_overflow`, `equiv_floatToFixed`,
-`equiv_rescale`).
+`equiv_scale`).
 
-FloatToFixed and Rescale rest on two rounding identities,
+FloatToFixed and Scale rest on two rounding identities,
 `rndUnbounded_eq_fixed` and `rndUnbounded_scale`: the integer step depends on
-the format only through the parity of the floor point (`rndInt_congr`), which
-for `p ≠ 1` is the parity of its significand.
+the format only through the parity of the floor point (`rndInt_congr`).
 -/
 
 namespace Fpy
@@ -33,10 +33,10 @@ open Mpfx
 sign, when the formats agree on the parity of the floor point off the grid. -/
 theorem rndInt_congr {F G : FiniteFormat} {rm : RoundingMode} {x x' : ℝ} {e e' : ℤ}
     (hs : x' * (2 : ℝ) ^ (-e') = x * (2 : ℝ) ^ (-e)) (hx : 0 ≤ x' ↔ 0 ≤ x)
-    (hodd : (⌊x * (2 : ℝ) ^ (-e)⌋ : ℝ) ≠ x * (2 : ℝ) ^ (-e) →
+    (hodd : rm = .toOdd → (⌊x * (2 : ℝ) ^ (-e)⌋ : ℝ) ≠ x * (2 : ℝ) ^ (-e) →
       (G.IsOdd (Mpfx.Dyadic.ofIntZpow ⌊x * (2 : ℝ) ^ (-e)⌋ e') ↔
         F.IsOdd (Mpfx.Dyadic.ofIntZpow ⌊x * (2 : ℝ) ^ (-e)⌋ e)))
-    (heven : (⌊x * (2 : ℝ) ^ (-e)⌋ : ℝ) ≠ x * (2 : ℝ) ^ (-e) →
+    (heven : rm = .nearest .toEven → (⌊x * (2 : ℝ) ^ (-e)⌋ : ℝ) ≠ x * (2 : ℝ) ^ (-e) →
       (G.IsEven (Mpfx.Dyadic.ofIntZpow ⌊x * (2 : ℝ) ^ (-e)⌋ e') ↔
         F.IsEven (Mpfx.Dyadic.ofIntZpow ⌊x * (2 : ℝ) ^ (-e)⌋ e))) :
     rndInt G rm x' e' = rndInt F rm x e := by
@@ -56,8 +56,8 @@ theorem rndInt_congr {F G : FiniteFormat} {rm : RoundingMode} {x x' : ℝ} {e e'
     · rw [if_pos h, if_pos h]
     · rw [if_neg h, if_neg h]
       by_cases ho : F.IsOdd (Mpfx.Dyadic.ofIntZpow ⌊s⌋ e)
-      · rw [if_pos ho, if_pos ((hodd h).mpr ho)]
-      · rw [if_neg ho, if_neg (mt (hodd h).mp ho)]
+      · rw [if_pos ho, if_pos ((hodd rfl h).mpr ho)]
+      · rw [if_neg ho, if_neg (mt (hodd rfl h).mp ho)]
   | nearest tb =>
     cases tb with
     | awayZero =>
@@ -72,8 +72,8 @@ theorem rndInt_congr {F G : FiniteFormat} {rm : RoundingMode} {x x' : ℝ} {e e'
       · rw [if_neg h₁, if_neg h₁]
         have hne : (⌊s⌋ : ℝ) ≠ s := fun h' => h₁ (by rw [h']; norm_num)
         by_cases he : F.IsEven (Mpfx.Dyadic.ofIntZpow ⌊s⌋ e)
-        · rw [if_pos ((heven hne).mpr he), if_pos he]
-        · rw [if_neg (mt (heven hne).mp he), if_neg he]
+        · rw [if_pos ((heven rfl hne).mpr he), if_pos he]
+        · rw [if_neg (mt (heven rfl hne).mp he), if_neg he]
 
 theorem p_ne_one_of_top {F : FiniteFormat} (h : F.p = ⊤) : F.p ≠ ((1 : ℕ) : Prec) := by
   rw [h]; exact WithTop.top_ne_coe
@@ -88,7 +88,7 @@ theorem rndUnbounded_eq_fixed {F G : FiniteFormat} {rm : RoundingMode}
   unfold rndUnbounded
   rw [he]
   congr 1
-  refine rndInt_congr rfl Iff.rfl (fun h => ?_) (fun h => ?_)
+  refine rndInt_congr rfl Iff.rfl (fun _ h => ?_) (fun _ h => ?_)
   · have hG' := isOdd_neighbor_iff (p_ne_one_of_top hGp) (x := x) (by rwa [he])
       (Or.inl (by rw [he]))
     rw [he] at hG'
@@ -98,35 +98,98 @@ theorem rndUnbounded_eq_fixed {F G : FiniteFormat} {rm : RoundingMode}
     rw [he] at hG'
     rw [hG', isEven_neighbor_iff hp1 h (Or.inl rfl)]
 
-/-- Rounding into `𝒜(∞, k)` is `2ᵏ` times rounding `2⁻ᵏx` into `𝒜(∞, 0)`. -/
+/-! ### Scaling a format by `2⁻ᵏ`
+
+`G` is `F` scaled by `2⁻ᵏ` when `G.p = F.p` and `G.exp = F.exp − k`. -/
+
+theorem canonicalExp_scale {F G : FiniteFormat} {k : ℤ} (hp : G.p = F.p)
+    (he : G.exp = F.exp.map (· - k)) {x : ℝ} (hx : x ≠ 0) :
+    G.canonicalExp (2 ^ (-k) * x) = F.canonicalExp x - k := by
+  have hx' : (2 : ℝ) ^ (-k) * x ≠ 0 := mul_ne_zero (zpow_ne_zero _ two_ne_zero) hx
+  have hlog : Int.log 2 |2 ^ (-k) * x| = Int.log 2 |x| - k := by
+    rw [mul_comm, log_abs_real_mul_zpow hx]; ring
+  unfold FiniteFormat.canonicalExp
+  rw [hp, he]
+  cases hFp : F.p using ENat.recTopCoe with
+  | top =>
+    cases hFe : F.exp using QExp.recBotCoe with
+    | bot => exact (F.finite.elim (· hFp) (· hFe)).elim
+    | coe e => rfl
+  | coe p =>
+    cases hFe : F.exp using QExp.recBotCoe with
+    | bot => simp only [WithBot.map_bot, if_neg hx, if_neg hx', hlog]; omega
+    | coe e => simp only [WithBot.map_coe, if_neg hx, if_neg hx', hlog]; omega
+
+/-- A nonzero `y` is a multiple of its canonical step in `F` exactly when
+`2⁻ᵏy` is one in `G`, with the same significand. -/
+theorem eq_mul_canonicalExp_scale {F G : FiniteFormat} {k : ℤ} (hp : G.p = F.p)
+    (he : G.exp = F.exp.map (· - k)) {y y' : Mpfx.Dyadic} (hy : (y' : ℝ) = 2 ^ (-k) * y)
+    (hy0 : (y : ℝ) ≠ 0) (m : ℤ) :
+    (y' : ℝ) = m * 2 ^ G.canonicalExp y' ↔ (y : ℝ) = m * 2 ^ F.canonicalExp y := by
+  rw [hy, canonicalExp_scale hp he hy0, sub_eq_neg_add, zpow_add₀ two_ne_zero, mul_left_comm,
+    mul_right_inj' (zpow_ne_zero _ two_ne_zero)]
+
+theorem mem_unbounded_scale {F G : FiniteFormat} {k : ℤ} (hp : G.p = F.p)
+    (he : G.exp = F.exp.map (· - k)) {y y' : Mpfx.Dyadic} (hy : (y' : ℝ) = 2 ^ (-k) * y) :
+    y' ∈ G.unbounded ↔ y ∈ F.unbounded := by
+  by_cases hy0 : (y : ℝ) = 0
+  · obtain rfl : y' = 0 := Mpfx.Dyadic.ext_real (by simp [hy, hy0])
+    obtain rfl : y = 0 := Mpfx.Dyadic.ext_real (by simp [hy0])
+    exact iff_of_true G.unbounded.zero_mem F.unbounded.zero_mem
+  have h := eq_mul_canonicalExp_scale hp he hy hy0
+  exact ⟨fun hm => let ⟨m, hm⟩ := G.exists_mul_zpow_canonicalExp hm
+      F.mem_unbounded_of_mul_zpow_canonicalExp ((h m).mp hm),
+    fun hm => let ⟨m, hm⟩ := F.exists_mul_zpow_canonicalExp hm
+      G.mem_unbounded_of_mul_zpow_canonicalExp ((h m).mpr hm)⟩
+
+/-- Parity is invariant under scaling, except at `p = 1` with no minimum
+quantum, where it counts exponents from `0`. -/
+theorem isOdd_scale {F G : FiniteFormat} {k : ℤ} (hp : G.p = F.p)
+    (he : G.exp = F.exp.map (· - k)) (h1 : F.p = ((1 : ℕ) : Prec) → F.exp ≠ ⊥)
+    {y y' : Mpfx.Dyadic} (hy : (y' : ℝ) = 2 ^ (-k) * y) : G.IsOdd y' ↔ F.IsOdd y := by
+  rw [FiniteFormat.isOdd_iff_canonical, FiniteFormat.isOdd_iff_canonical, hp]
+  by_cases hy0 : (y : ℝ) = 0
+  · simp [hy, hy0]
+  refine and_congr ⟨fun _ => hy0, fun _ => hy ▸ mul_ne_zero (zpow_ne_zero _ two_ne_zero) hy0⟩
+    (exists_congr fun m => and_congr (eq_mul_canonicalExp_scale hp he hy hy0 m) ?_)
+  split_ifs with h
+  · obtain ⟨e, hFe⟩ := WithBot.ne_bot_iff_exists.mp (h1 h)
+    rw [he, ← hFe, hy, canonicalExp_scale hp he hy0, WithBot.map_coe, WithBot.unbotD_coe,
+      WithBot.unbotD_coe, show F.canonicalExp y - k - (e - k) + 1 = F.canonicalExp y - e + 1 by
+        ring]
+  · rfl
+
+theorem isEven_scale {F G : FiniteFormat} {k : ℤ} (hp : G.p = F.p)
+    (he : G.exp = F.exp.map (· - k)) (h1 : F.p = ((1 : ℕ) : Prec) → F.exp ≠ ⊥)
+    {y y' : Mpfx.Dyadic} (hy : (y' : ℝ) = 2 ^ (-k) * y) : G.IsEven y' ↔ F.IsEven y :=
+  and_congr (mem_unbounded_scale hp he hy) (not_congr (isOdd_scale hp he h1 hy))
+
+/-- Rounding into `F` is `2ᵏ` times rounding `2⁻ᵏx` into `F` scaled by `2⁻ᵏ`. -/
 theorem rndUnbounded_scale {F G : FiniteFormat} {rm : RoundingMode} {k : ℤ}
-    (hFp : F.p = ⊤) (hFe : F.exp = (k : QExp)) (hGp : G.p = ⊤) (hGe : G.exp = ((0 : ℤ) : QExp))
-    (x : ℝ) (hF : ¬ F.IsUndefined rm) (hG : ¬ G.IsUndefined rm) :
+    (hp : G.p = F.p) (he : G.exp = F.exp.map (· - k)) (x : ℝ) (hF : ¬ F.IsUndefined rm)
+    (hG : ¬ G.IsUndefined rm) :
     ((rndUnbounded F rm x hF : Mpfx.Dyadic) : ℝ) =
       2 ^ k * (rndUnbounded G rm (2 ^ (-k) * x) hG : Mpfx.Dyadic) := by
-  have heF : F.canonicalExp x = k := canonicalExp_pTop hFp hFe x
-  have heG : G.canonicalExp (2 ^ (-k) * x) = 0 := canonicalExp_pTop hGp hGe _
-  have hs : 2 ^ (-k) * x * (2 : ℝ) ^ (-(0 : ℤ)) = x * 2 ^ (-k) := by simp [mul_comm]
-  have hint : rndInt G rm (2 ^ (-k) * x) 0 = rndInt F rm x k := by
-    refine rndInt_congr hs (mul_nonneg_iff_of_pos_left (zpow_pos two_pos _))
-      (fun h => ?_) (fun h => ?_)
-    · have hG' := isOdd_neighbor_iff (p_ne_one_of_top hGp) (x := 2 ^ (-k) * x)
-        (by rwa [heG, hs]) (Or.inl (by rw [heG, hs]))
-      have hF' := isOdd_neighbor_iff (p_ne_one_of_top hFp) (x := x) (by rwa [heF])
-        (Or.inl (by rw [heF]))
-      rw [heG] at hG'
-      rw [heF] at hF'
-      rw [hG', hF']
-    · have hG' := isEven_neighbor_iff (p_ne_one_of_top hGp) (x := 2 ^ (-k) * x)
-        (by rwa [heG, hs]) (Or.inl (by rw [heG, hs]))
-      have hF' := isEven_neighbor_iff (p_ne_one_of_top hFp) (x := x) (by rwa [heF])
-        (Or.inl (by rw [heF]))
-      rw [heG] at hG'
-      rw [heF] at hF'
-      rw [hG', hF']
+  by_cases hx : x = 0
+  · subst hx
+    rw [mul_zero, RoundsFinite.eq_zero_of_zero (rndUnbounded_satisfies F rm 0 hF),
+      RoundsFinite.eq_zero_of_zero (rndUnbounded_satisfies G rm 0 hG)]
+    simp
+  have hz : ∀ m : ℤ, ((Mpfx.Dyadic.ofIntZpow m (F.canonicalExp x - k) : Mpfx.Dyadic) : ℝ) =
+      2 ^ (-k) * (Mpfx.Dyadic.ofIntZpow m (F.canonicalExp x) : Mpfx.Dyadic) := fun m => by
+    rw [Mpfx.Dyadic.coe_ofIntZpow, Mpfx.Dyadic.coe_ofIntZpow, sub_eq_neg_add,
+      zpow_add₀ two_ne_zero]
+    ring
+  have hint : rndInt G rm (2 ^ (-k) * x) (F.canonicalExp x - k) =
+      rndInt F rm x (F.canonicalExp x) :=
+    rndInt_congr (by rw [mul_comm (2 ^ (-k) : ℝ), mul_assoc, ← zpow_add₀ two_ne_zero,
+        show -k + -(F.canonicalExp x - k) = -F.canonicalExp x by ring])
+      (mul_nonneg_iff_of_pos_left (zpow_pos two_pos _))
+      (fun hrm _ => isOdd_scale hp he (fun h1 h2 => hF ⟨h1, h2, Or.inl hrm⟩) (hz _))
+      (fun hrm _ => isEven_scale hp he (fun h1 h2 => hF ⟨h1, h2, Or.inr hrm⟩) (hz _))
   unfold rndUnbounded
-  rw [heF, heG, hint, Mpfx.Dyadic.coe_ofIntZpow, Mpfx.Dyadic.coe_ofIntZpow]
-  ring
+  rw [canonicalExp_scale hp he hx, hint, hz, ← mul_assoc, ← zpow_add₀ two_ne_zero, add_neg_cancel,
+    zpow_zero, one_mul]
 
 /-- Overflow's threshold condition, by monotonicity: if `±θ` round in bound and
 every input beyond them rounds out of bound, `F` overflows exactly beyond `±θ`. -/
@@ -186,21 +249,19 @@ theorem round_fixed {c c' : RoundCtx} (hp1 : c.F.p ≠ ((1 : ℕ) : Prec)) (hb :
   rw [hb, hb', if_pos (boundOK_top _), if_pos (boundOK_top _),
     rndUnbounded_eq_fixed hp1 hp' he c.defined h']
 
-/-- `c₀` is `c` scaled by `2⁻ᵏ`: `c` rounds into `𝒜(∞, k, b)` and `c₀` into
-`𝒜(∞, 0, 2⁻ᵏb)` with the same mode, and `c`'s special and overflow values are
-`2ᵏ` times `c₀`'s. -/
+/-- `c₀` is `c` scaled by `2⁻ᵏ`: `c` rounds into `𝒜(p, exp, b)` and `c₀` into
+`𝒜(p, exp − k, 2⁻ᵏb)` with the same mode, and `c`'s special and overflow values
+are `2ᵏ` times `c₀`'s. -/
 structure Scaled (c c₀ : RoundCtx) (k : ℤ) : Prop where
-  p : c.F.p = ⊤
-  exp : c.F.exp = (k : QExp)
-  p₀ : c₀.F.p = ⊤
-  exp₀ : c₀.F.exp = ((0 : ℤ) : QExp)
+  p : c₀.F.p = c.F.p
+  exp : c₀.F.exp = c.F.exp.map (· - k)
   rm : c₀.rm = c.rm
   bound : ∀ y y₀ : Mpfx.Dyadic, (y : ℝ) = 2 ^ k * y₀ →
     (Format.boundOK c.F.b y ↔ Format.boundOK c₀.F.b y₀)
   special : ∀ s, (c.S.map s).toReal = Num.mul (.finite (2 ^ k)) (c₀.S.map s).toReal
   overflow : ∀ neg, (c.O.map neg).toReal = Num.mul (.finite (2 ^ k)) (c₀.O.map neg).toReal
 
-/-- Rescale on contexts. -/
+/-- Scale on contexts. -/
 theorem round_scale {c c₀ : RoundCtx} {k : ℤ} (h : c.Scaled c₀ k) (v : Num) :
     c.round v = Num.mul (.finite (2 ^ k)) (c₀.round (Num.mul (.finite (2 ^ (-k))) v)) := by
   obtain ⟨F₀, S₀, O₀, rm₀, h₀⟩ := c₀
@@ -209,7 +270,7 @@ theorem round_scale {c c₀ : RoundCtx} {k : ℤ} (h : c.Scaled c₀ k) (v : Num
   have h2 : (2 : ℝ) ^ (-k) ≠ 0 := zpow_ne_zero _ two_ne_zero
   have h2' : ¬ (2 : ℝ) ^ (-k) < 0 := not_lt.mpr (zpow_pos two_pos _).le
   rcases v with y | (neg | _)
-  · have hy := rndUnbounded_scale h.p h.exp h.p₀ h.exp₀ y c.defined h₀
+  · have hy := rndUnbounded_scale h.p h.exp y c.defined h₀
     have hm : Num.mul (.finite (2 ^ (-k))) (.finite y) = .finite (2 ^ (-k) * y) := rfl
     rw [hm, round_finite, round_finite]
     set yU := rndUnbounded c.F c.rm y c.defined
@@ -479,9 +540,10 @@ theorem equiv_floatToFixed {C : Val} {c : RoundCtx} {cf : Expr (fpy decode)} {x 
     obtain ⟨u, hu⟩ := he.num_of_arith (List.mem_singleton_self _)
     exact ⟨_, exec_round hC (eval_var_inv hu)⟩
 
-/-- **Rescale**: `[C] x = round(t) ⇝ with R in u = 2⁻ᵏ × t; with C₀ in m = round(u);
-with R in x = 2ᵏ × m`, where `C₀` is `C` scaled by `2⁻ᵏ` (`RoundCtx.Scaled`). -/
-theorem equiv_rescale {C C₀ : Val} {c c₀ : RoundCtx} {ce : Expr (fpy decode)} {x t u m : Var}
+/-- **Scale**: `[C] x = round(t) ⇝ with R in u = 2⁻ᵏ × t; with C₀ in m = round(u);
+with R in x = 2ᵏ × m`, where `C₀` is `C` scaled by `2⁻ᵏ` (`RoundCtx.Scaled`). Rescale
+is the case `C = Fixed(k, rm)`. -/
+theorem equiv_scale {C C₀ : Val} {c c₀ : RoundCtx} {ce : Expr (fpy decode)} {x t u m : Var}
     {k : ℤ} (hC : C.rnd (fpy decode) = some c.round) (hce : Denotes Φ ce C₀)
     (hC₀ : C₀.rnd (fpy decode) = some c₀.round) (hsc : c.Scaled c₀ k) :
     Equiv Φ {u, m} Γ (some C) (.assign x (.arithOp .round [.var t]))

@@ -237,7 +237,7 @@ not by the `equiv_*` statements.
 | Overflow, with a threshold per sign | `equiv_overflow`; thresholds by monotonicity, `overflows_iff_of_threshold` | `Fpy/Rewrite/Lower.lean` |
 | Overflow threshold for MX E4M3 (`464`) | `FpyTest.e4m3_overflows_iff` | `FpyTest/Rewrite/Lower.lean` |
 | FloatToFixed | `equiv_floatToFixed`, from `rndUnbounded_eq_fixed` | `Fpy/Rewrite/Lower.lean` |
-| Rescale | `equiv_rescale`, from `rndUnbounded_scale` | `Fpy/Rewrite/Lower.lean` |
+| Rescale, generalized to Scale (any format, any `k`) | `equiv_scale`, from `rndUnbounded_scale` | `Fpy/Rewrite/Lower.lean` |
 
 ### Differences from the draft
 
