@@ -112,6 +112,9 @@ The claim is each rewrite on its own. Not mechanized:
 - **Underflow** (beyond the draft, by the owner's choice): the dual of Overflow;
   below `2^(exp+p−1)` round into `𝒜(∞, exp, b)`, otherwise into `𝒜(p, −∞, b)`.
   `equiv_underflow`.
+- **FloatToFixed with `exp = −∞`** (beyond the draft, by the owner's choice):
+  `n = logb(t) + (1 − p)` with no `max`, `equiv_floatToFixed_expBot`. The draft's
+  `equiv_floatToFixed` is kept as stated.
 
 - **Same Lake package**, as a second `lean_lib`. Reopen if FPy needs its own
   Mathlib or toolchain, or should be published apart from Mpfx.

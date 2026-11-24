@@ -71,8 +71,9 @@ factors into three steps:
 | no `max` | `max` |
 
 So FloatToFixed has two variants: `exp = −∞` is the primitive, and the finite one is
-the composite above. `equiv_floatToFixed` covers both but emits `max(…, −inf)` when
-`exp = ⊥` (`qexpNum`), which a split statement would drop.
+the composite above. Mechanized: `equiv_floatToFixed_expBot` is the primitive, and
+`equiv_floatToFixed` (the draft's, emitting `max(…, −inf)` at `exp = ⊥`) stays as stated.
+Both are instances of `equiv_floatToFixed_of`, which takes any position expression.
 
 ### 2. FixedToFloat (converse of FloatToFixed)
 

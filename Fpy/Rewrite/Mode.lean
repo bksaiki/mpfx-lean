@@ -36,18 +36,6 @@ end Num
 
 /-! ## Rounding into fixed point -/
 
-/-- `c` rounds into `𝒜(∞, n, ∞)` under `rm`. -/
-structure RoundCtx.IsFixed (c : RoundCtx) (n : ℤ) (rm : RoundingMode) : Prop where
-  p : c.F.p = ⊤
-  exp : c.F.exp = (n : QExp)
-  b : c.F.b = ⊤
-  rm : c.rm = rm
-
-theorem RoundCtx.IsFixed.round {c : RoundCtx} {n : ℤ} {rm : RoundingMode} (h : c.IsFixed n rm)
-    (y : ℝ) : c.round (.finite y) = .finite (rndInt c.F rm y n * 2 ^ n) := by
-  rw [RoundCtx.round_finite, h.b, if_pos (boundOK_top _)]
-  simp only [rndUnbounded, canonicalExp_pTop h.p h.exp, Mpfx.Dyadic.coe_ofIntZpow, h.rm]
-
 /-- In fixed point, `m · 2ⁿ` has the parity of `m`. -/
 theorem isOdd_fixed {F : FiniteFormat} {n : ℤ} (hp : F.p = ⊤) (he : F.exp = (n : QExp))
     (m : ℤ) : F.IsOdd (Mpfx.Dyadic.ofIntZpow m n) ↔ Odd m := by
