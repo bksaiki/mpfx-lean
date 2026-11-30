@@ -16,6 +16,9 @@ neighbour by bit manipulation; here it is `nextUp` or `nextDown`.
   rounding cannot flush a nonzero error to `0`.
 * `sqrt`, `div`: the error goes through an FMA and a division, so the result must
   also stay far enough above the subnormal range.
+* `fma`: ErrFma (Boldo, Muller, IEEE TC 60(2), 2011) splits the error into `γ + α2`. Under
+  `mul`'s condition, `γ` is exact (`RoundsFinite.sub_mem_of_near`), so `r2` rounds the
+  error once.
 
 Each theorem takes `x ∈ F₁` (and `y ∈ F₂`) and states its conditions on these formats.
 -/
@@ -73,23 +76,27 @@ noncomputable def fastTwoSum (a b : WithSpecial Dyadic) :
   let s := roundNE F S O (a + b).toReal
   (s, roundNE F S O (b + -roundNE F S O (s + -a).toReal).toReal)
 
-/-- `two_sum`: `fast_two_sum` with the larger magnitude first. -/
-noncomputable def twoSum (x y : Dyadic) :
+/-- `two_sum`: `fast_two_sum` with the larger magnitude first (`|x| < |y|` swaps; a
+comparison with NaN is false). -/
+noncomputable def twoSum (x y : WithSpecial Dyadic) :
     WithSpecial Dyadic × WithSpecial Dyadic :=
-  if |(x : ℝ)| < |(y : ℝ)| then fastTwoSum F S O (.finite y) (.finite x)
-  else fastTwoSum F S O (.finite x) (.finite y)
+  match x, y with
+  | .finite x', .finite y' =>
+    if |(x' : ℝ)| < |(y' : ℝ)| then fastTwoSum F S O y x else fastTwoSum F S O x y
+  | .finite _, .special (.inf _) => fastTwoSum F S O y x
+  | _, _ => fastTwoSum F S O x y
 
 /-- `add`: special values rounded directly, finite ones by `two_sum` and
 `round_finalize`. -/
 noncomputable def add (x y : WithSpecial Dyadic) : WithSpecial Dyadic :=
   match x, y with
-  | .finite x, .finite y => roundFinalize F (twoSum F S O x y).1 (twoSum F S O x y).2
+  | .finite _, .finite _ => roundFinalize F (twoSum F S O x y).1 (twoSum F S O x y).2
   | x, y => roundNE F S O (x + y).toReal
 
 /-- `sub`: `two_sum(x, −y)`. -/
 noncomputable def sub (x y : WithSpecial Dyadic) : WithSpecial Dyadic :=
   match x, y with
-  | .finite x, .finite y => roundFinalize F (twoSum F S O x (-y)).1 (twoSum F S O x (-y)).2
+  | .finite _, .finite _ => roundFinalize F (twoSum F S O x (-y)).1 (twoSum F S O x (-y)).2
   | x, y => roundNE F S O (x + -y).toReal
 
 /-- `two_prod`: `p = x × y` and `e = fma(x, y, −p)`, each rounded once to nearest-even in `F`. -/
@@ -136,6 +143,26 @@ noncomputable def div (x y : WithSpecial Dyadic) : WithSpecial Dyadic :=
     if (y' : ℝ) = 0 then roundNE F S O (divExact x y)
     else roundFinalize F (twoDiv F S O x y).1 (twoDiv F S O x y).2
   | x, y => roundNE F S O (divExact x y)
+
+/-- `eft_fma` (ErrFma: Boldo, Muller, IEEE TC 60(2), 2011, Algorithm 5): `r1 = fma(x, y, z)`,
+`(u1, u2) = two_prod(x, y)`, `(α1, α2) = two_sum(z, u2)`, `(β1, β2) = two_sum(u1, α1)`,
+`γ = (β1 − r1) + β2` and `r2 = γ + α2`, each rounded to nearest-even in `F`. -/
+noncomputable def eftFma (x y z : WithSpecial Dyadic) :
+    WithSpecial Dyadic × WithSpecial Dyadic :=
+  let r1 := roundNE F S O (x * y + z).toReal
+  let u := twoProd F S O x y
+  let α := twoSum F S O z u.2
+  let β := twoSum F S O u.1 α.1
+  let γ := roundNE F S O (roundNE F S O (β.1 + -r1).toReal + β.2).toReal
+  (r1, roundNE F S O (γ + α.2).toReal)
+
+/-- `fma`: special values rounded directly, finite ones by `eft_fma` and
+`round_finalize`. -/
+noncomputable def fma (x y z : WithSpecial Dyadic) : WithSpecial Dyadic :=
+  match x, y, z with
+  | .finite _, .finite _, .finite _ =>
+    roundFinalize F (eftFma F S O x y z).1 (eftFma F S O x y z).2
+  | x, y, z => roundNE F S O (x * y + z).toReal
 
 end Ops
 
@@ -247,6 +274,18 @@ theorem fastTwoSum_eq (hrn : ¬ F.IsUndefined (.nearest .toEven)) {a b : Dyadic}
       rw [show a + b - s = b + -(s - a) by abel]; rfl,
     round_of_mem hrn herr (hbound _ herr_le)]
 
+/-- **`two_sum` is error-free**: without overflow it returns the rounded sum and its
+error. -/
+theorem twoSum_eq (hrn : ¬ F.IsUndefined (.nearest .toEven)) {a b : Dyadic} (ha : a ∈ F)
+    (hb : b ∈ F) (hov : ¬ Overflows F (.nearest .toEven) ((a : ℝ) + b)) :
+    twoSum F S O (.finite a) (.finite b) =
+      (.finite (rndUnbounded F (.nearest .toEven) (a + b) hrn),
+        .finite (a + b - rndUnbounded F (.nearest .toEven) (a + b) hrn)) := by
+  simp only [twoSum]
+  split_ifs with h
+  · rw [fastTwoSum_eq hrn hb ha h.le (by rwa [add_comm]), add_comm (b : ℝ), add_comm b]
+  · exact fastTwoSum_eq hrn ha hb (not_lt.mp h) hov
+
 /-! ## `add` -/
 
 /-- `add` rounds to odd when `x + y` does not overflow. -/
@@ -255,20 +294,9 @@ theorem add_eq_of_not_overflows (hodd : ¬ F.IsUndefined .toOdd) {x y : Dyadic} 
     (hov : ¬ Overflows F (.nearest .toEven) ((x : ℝ) + y)) :
     add F S O (.finite x) (.finite y) = .finite (rndUnbounded F .toOdd ((x : ℝ) + y) hodd) := by
   have hrn := not_isUndefined_nearest hodd
-  have hfin : ∀ {a b : Dyadic}, |(b : ℝ)| ≤ |(a : ℝ)| → a ∈ F → b ∈ F →
-      (a : ℝ) + b = (x : ℝ) + y →
-      roundFinalize F (fastTwoSum F S O (.finite a) (.finite b)).1
-        (fastTwoSum F S O (.finite a) (.finite b)).2 =
-        .finite (rndUnbounded F .toOdd ((x : ℝ) + y) hodd) := by
-    intro a b hab ha hb hsum
-    rw [← hsum] at hov ⊢
-    have hs := rndUnbounded_satisfies F (.nearest .toEven) ((a : ℝ) + b) hrn
-    rw [fastTwoSum_eq hrn ha hb hab hov]
-    exact roundFinalize_eq hodd hs.isFaithfulRound (by push_cast; rfl)
-  simp only [add, twoSum]
-  split_ifs with h
-  · exact hfin h.le hy hx (add_comm _ _)
-  · exact hfin (not_lt.mp h) hx hy rfl
+  rw [add, twoSum_eq hrn hx hy hov]
+  exact roundFinalize_eq hodd
+    (rndUnbounded_satisfies F (.nearest .toEven) _ hrn).isFaithfulRound (by push_cast; rfl)
 
 /-- **`add` rounds to odd**: for values `x ∈ F₁` of `F` and `y ∈ F₂` whose inferred sum
 format `F₁ ⊕ F₂` stays within `F`'s bound, `add` returns the round-to-odd sum. -/
@@ -781,5 +809,351 @@ theorem div_eq (hodd : ¬ F.IsUndefined .toOdd) (hrep : Format.BoundRep F.toForm
   simp only [div, twoDiv, if_neg hy0]
   rw [hq, hf, hdiv, hr]
   exact roundFinalize_eq hodd hsq.isFaithfulRound hsign
+
+/-! ## `fma` -/
+
+/-- `fma` rounds to odd when `x × y` lies on `F`'s minimum quantum and `|x × y| + |z| ≤ M`
+for a value `M` of `F` within its bound. -/
+theorem fma_eq_of_le (hodd : ¬ F.IsUndefined .toOdd) {p : ℕ} (hp : F.p = p) {emin : ℤ}
+    (hemin : F.exp = emin) {x y z M : Dyadic} (hx : x ∈ F) (hy : y ∈ F) (hz : z ∈ F)
+    (hq : Dyadic.quantumAtLeast (emin : QExp) (x * y)) (hM : M ∈ F.unbounded)
+    (hMb : ∀ d : Dyadic, |(d : ℝ)| ≤ M → Format.boundOK F.b d)
+    (hT : |((x * y : Dyadic) : ℝ)| + |(z : ℝ)| ≤ M) :
+    fma F S O (.finite x) (.finite y) (.finite z) =
+      .finite (rndUnbounded F .toOdd ((x : ℝ) * y + z) hodd) := by
+  have hrn := not_isUndefined_nearest hodd
+  set P : Dyadic := x * y with hP
+  have hP0 := abs_nonneg (P : ℝ)
+  have hz0 := abs_nonneg (z : ℝ)
+  -- A nearest rounding of `|t| ≤ M` is at most `M`, so within bound.
+  have hbdr : ∀ {t : ℝ} {r : Dyadic}, |t| ≤ M →
+      RoundsFinite F.unbounded (.nearest .toEven) t r → Format.boundOK F.b r :=
+    fun ht hr => hMb _ (hr.abs_le hrn hM ht)
+  have hnov : ∀ {t : ℝ}, |t| ≤ M → ¬ Overflows F (.nearest .toEven) t :=
+    fun ht ⟨_, hr, hnb⟩ => hnb (hbdr ht hr)
+  have hround : ∀ {t : ℝ}, |t| ≤ M →
+      roundNE F S O (.finite t) = .finite (rndUnbounded F (.nearest .toEven) t hrn) := by
+    intro t ht
+    rw [roundNE_finite hrn, if_pos (hbdr ht (rndUnbounded_satisfies _ _ _ _))]
+  have hmemF : ∀ {t : ℝ} {r : Dyadic}, |t| ≤ M →
+      RoundsFinite F.unbounded (.nearest .toEven) t r → r ∈ F :=
+    fun ht hr => mem_of_mem_unbounded_of_boundOK hr.1 (hbdr ht hr)
+  have hulp : ∀ t : ℝ, ulp F t = 2 ^ F.canonicalExp t := fun t =>
+    ulp_eq_zpow_of F (by simp [hemin])
+  -- `r1 = RN(xy + z)`.
+  set v : Dyadic := P + z with hv_def
+  have hv : |(v : ℝ)| ≤ M := by
+    rw [hv_def, Dyadic.coe_real_add]; exact (abs_add_le _ _).trans hT
+  set r1 := rndUnbounded F (.nearest .toEven) (v : ℝ) hrn
+  have hsr1 : RoundsFinite F.unbounded (.nearest .toEven) (v : ℝ) r1 :=
+    rndUnbounded_satisfies _ _ _ _
+  have hr1 : roundNE F S O (WithSpecial.finite x * .finite y + .finite z).toReal = .finite r1 :=
+    hround hv
+  -- `two_prod`: `u1 = RN(xy)` and its error `u2 = xy − u1`, exact on the minimum quantum.
+  set u1 := rndUnbounded F (.nearest .toEven) (P : ℝ) hrn
+  have hsu1 : RoundsFinite F.unbounded (.nearest .toEven) (P : ℝ) u1 :=
+    rndUnbounded_satisfies _ _ _ _
+  set u2 : Dyadic := P - u1 with hu2_def
+  have hu2F : u2 ∈ F.unbounded :=
+    hsu1.mul_sub_mem hp hemin (mem_unbounded_of_mem hx) (mem_unbounded_of_mem hy) hq
+  have hu2P : |(u2 : ℝ)| ≤ |(P : ℝ)| := by
+    have := hsu1.abs_sub_le F.unbounded.zero_mem
+    rwa [Dyadic.coe_real_zero, sub_zero, ← Dyadic.coe_real_sub] at this
+  have hu2b : Format.boundOK F.b u2 := hMb _ (by linarith)
+  have hPM : |(P : ℝ)| ≤ M := by linarith
+  have hprod : twoProd F S O (.finite x) (.finite y) = (.finite u1, .finite u2) := by
+    simp only [twoProd]
+    rw [show (WithSpecial.finite x * .finite y : WithSpecial Dyadic) = .finite P from rfl,
+      WithSpecial.toReal_finite, hround hPM,
+      show (WithSpecial.finite P + -.finite u1 : WithSpecial Dyadic) = .finite u2 from
+        congrArg WithSpecial.finite (sub_eq_add_neg P u1).symm,
+      round_of_mem hrn hu2F hu2b]
+  -- `two_sum(z, u2)`: `α1 = RN(z + u2)` and `α2 = z + u2 − α1`.
+  have hzu : |(z : ℝ) + u2| ≤ M := (abs_add_le _ _).trans (by linarith)
+  set α1 := rndUnbounded F (.nearest .toEven) ((z : ℝ) + u2) hrn
+  have hsα : RoundsFinite F.unbounded (.nearest .toEven) ((z : ℝ) + u2) α1 :=
+    rndUnbounded_satisfies _ _ _ _
+  have hα : twoSum F S O (.finite z) (.finite u2) = (.finite α1, .finite (z + u2 - α1)) :=
+    twoSum_eq hrn hz (mem_of_mem_unbounded_of_boundOK hu2F hu2b) (hnov hzu)
+  set α2 : Dyadic := z + u2 - α1 with hα2_def
+  have hα2u : |(α2 : ℝ)| ≤ |(u2 : ℝ)| := by
+    have := hsα.abs_sub_le (mem_unbounded_of_mem hz)
+    rwa [show (z : ℝ) + u2 - z = u2 by ring, ← Dyadic.coe_real_add, ← Dyadic.coe_real_sub]
+      at this
+  -- `|α2|` is at most half a step of `xy` and of `z + u2`.
+  have hα2Z : |(α2 : ℝ)| ≤ 2 ^ F.canonicalExp ((z : ℝ) + u2) / 2 := by
+    have := nearest_error_le_half_ulp hsα
+    rw [hulp, abs_sub_comm] at this
+    rwa [hα2_def, Dyadic.coe_real_sub, Dyadic.coe_real_add]
+  have hα2P : |(α2 : ℝ)| ≤ 2 ^ F.canonicalExp (P : ℝ) / 2 := by
+    have := nearest_error_le_half_ulp hsu1
+    rw [hulp, abs_sub_comm] at this
+    have hu : |(u2 : ℝ)| = |(P : ℝ) - u1| := by rw [hu2_def, Dyadic.coe_real_sub]
+    linarith
+  -- `2|α2| ≤ |xy|`: a nonzero multiple of `2^emin` is at least its own step.
+  have hα2M : 2 * |(α2 : ℝ)| ≤ M := by
+    by_cases hP00 : (P : ℝ) = 0
+    · have : (u2 : ℝ) = 0 := by
+        have h0 : RoundsFinite F.unbounded (.nearest .toEven) 0 u1 := hP00 ▸ hsu1
+        rw [hu2_def, Dyadic.coe_real_sub, hP00, RoundsFinite.eq_zero_of_zero h0,
+          Dyadic.coe_real_zero, sub_zero]
+      rw [this, abs_zero] at hα2u
+      linarith [abs_nonneg (α2 : ℝ), (abs_nonneg _).trans hv]
+    have hPa := abs_pos.mpr hP00
+    have hPe : (2 : ℝ) ^ emin ≤ |(P : ℝ)| := by
+      obtain ⟨k, hk⟩ := (Dyadic.quantumAtLeast_coe_real emin P).mp hq
+      have hk0 : k ≠ 0 := by rintro rfl; simp [hk] at hP00
+      rw [hk, abs_mul, abs_of_pos (zpow_pos two_pos emin : (0 : ℝ) < 2 ^ emin)]
+      exact le_mul_of_one_le_left (zpow_pos two_pos _).le (by exact_mod_cast Int.one_le_abs hk0)
+    have hcP : F.canonicalExp (P : ℝ) ≤ Int.log 2 |(P : ℝ)| := by
+      have := (Int.zpow_le_iff_le_log one_lt_two hPa).mp (by exact_mod_cast hPe)
+      exact (F.canonicalExp_le_iff hP00).mpr ⟨fun p' hp' => by
+        rw [hp] at hp'; have := Nat.cast_injective hp'; subst this; have := F.p_pos hp; omega,
+        fun e' he' => by rw [hemin] at he'; have := WithBot.coe_injective he'; omega⟩
+    have h1 : (2 : ℝ) ^ F.canonicalExp (P : ℝ) ≤ 2 ^ Int.log 2 |(P : ℝ)| :=
+      zpow_le_zpow_right₀ one_le_two hcP
+    have h2 : (2 : ℝ) ^ Int.log 2 |(P : ℝ)| ≤ |(P : ℝ)| := by
+      exact_mod_cast Int.zpow_log_le_self one_lt_two hPa
+    linarith
+  -- `w = u1 + α1 = v − α2`.
+  have hwv : ((u1 + α1 : Dyadic) : ℝ) = v - α2 := by
+    rw [hα2_def, hu2_def, hv_def]; push_cast; ring
+  have hu1F : u1 ∈ F := hmemF hPM hsu1
+  have hα1F : α1 ∈ F := hmemF hzu hsα
+  have hu1M : |(u1 : ℝ)| ≤ M := hsu1.abs_le hrn hM hPM
+  have hα1M : |(α1 : ℝ)| ≤ M := hsα.abs_le hrn hM hzu
+  set β1 := rndUnbounded F (.nearest .toEven) ((u1 : ℝ) + α1) hrn
+  have hsβ : RoundsFinite F.unbounded (.nearest .toEven) ((u1 : ℝ) + α1) β1 :=
+    rndUnbounded_satisfies _ _ _ _
+  -- `|β1| ≤ M`. Otherwise `u1`, `α1` share a sign and `w` passes `M` by `|α2| ≥ ½·2^cexp M`;
+  -- then `u1`, `α1` reach `M`'s binade and `|w| = |u1| + |α1|` passes `M + ½·2^cexp M`.
+  have hβM : |(β1 : ℝ)| ≤ M := by
+    have hwM' : |(u1 : ℝ) + α1| ≤ M + |(α2 : ℝ)| := by
+      rw [← Dyadic.coe_real_add, hwv]; linarith [abs_sub (v : ℝ) α2]
+    by_cases hwM : |(u1 : ℝ) + α1| ≤ M
+    · exact hsβ.abs_le hrn hM hwM
+    push Not at hwM
+    have hsame : |(u1 : ℝ) + α1| = |(u1 : ℝ)| + |(α1 : ℝ)| := by
+      have hu := _root_.abs_le.mp hu1M
+      have hα := _root_.abs_le.mp hα1M
+      rcases le_total 0 (u1 : ℝ) with h1 | h1 <;> rcases le_total 0 (α1 : ℝ) with h2 | h2
+      · rw [abs_of_nonneg h1, abs_of_nonneg h2, abs_of_nonneg (by linarith)]
+      · exfalso; exact (not_le.mpr hwM) (_root_.abs_le.mpr ⟨by linarith, by linarith⟩)
+      · exfalso; exact (not_le.mpr hwM) (_root_.abs_le.mpr ⟨by linarith, by linarith⟩)
+      · rw [abs_of_nonpos h1, abs_of_nonpos h2, abs_of_nonpos (by linarith)]; ring
+    by_contra hβ
+    push Not at hβ
+    have hM0 : (0 : ℝ) ≤ M := (abs_nonneg _).trans hv
+    have hα20 : (α2 : ℝ) ≠ 0 := fun h => by
+      rw [h, abs_zero, add_zero] at hwM'; linarith
+    have hzu0 : (z : ℝ) + u2 ≠ 0 := fun h => by
+      have h0 : RoundsFinite F.unbounded (.nearest .toEven) 0 α1 := h ▸ hsα
+      apply hα20
+      rw [hα2_def, Dyadic.coe_real_sub, Dyadic.coe_real_add, h, RoundsFinite.eq_zero_of_zero h0,
+        Dyadic.coe_real_zero, sub_zero]
+    have hP0' : (P : ℝ) ≠ 0 := fun h => by
+      have h0 : RoundsFinite F.unbounded (.nearest .toEven) 0 u1 := h ▸ hsu1
+      have : (u2 : ℝ) = 0 := by
+        rw [hu2_def, Dyadic.coe_real_sub, h, RoundsFinite.eq_zero_of_zero h0,
+          Dyadic.coe_real_zero, sub_zero]
+      rw [this, abs_zero] at hα2u
+      exact hα20 (abs_eq_zero.mp (le_antisymm hα2u (abs_nonneg _)))
+    have hMa : |(M : ℝ)| = M := abs_of_nonneg hM0
+    set cM := F.canonicalExp (M : ℝ)
+    have hcP : F.canonicalExp (P : ℝ) ≤ cM := F.canonicalExp_mono hP0' (by rw [hMa]; exact hPM)
+    have hα2c : |(α2 : ℝ)| ≤ 2 ^ cM / 2 :=
+      hα2P.trans (by gcongr; exact one_le_two)
+    -- The value after `M` is `M + 2^cM`, so `|β1| ≥ M + 2^cM`.
+    have hguard : F.exp = ⊥ → 0 < (M : ℝ) := fun h =>
+      absurd (h.symm.trans hemin) WithBot.bot_ne_coe
+    have hgap : (M : ℝ) + 2 ^ cM ≤ |(β1 : ℝ)| := by
+      obtain ⟨g, hg, hgv⟩ : ∃ g : Dyadic, g ∈ F.unbounded ∧ (g : ℝ) = |(β1 : ℝ)| := by
+        rcases le_total 0 (β1 : ℝ) with h | h
+        · exact ⟨β1, hsβ.1, (abs_of_nonneg h).symm⟩
+        · exact ⟨-β1, F.unbounded.neg_mem hsβ.1, by rw [Dyadic.coe_real_neg, abs_of_nonpos h]⟩
+      have := next_min' hM hg hM0 hguard (by rw [hgv]; exact hβ)
+      rwa [FiniteFormat.format_next_eq F hM0 hguard, Dyadic.coe_real_add, Dyadic.coe_ofIntZpow,
+        Int.cast_one, one_mul, hgv] at this
+    -- `β1` is no farther from `w` than `±M` is, so `2|α2| ≥ 2^cM`.
+    have hclose : |((u1 : ℝ) + α1) - β1| ≤ |(u1 : ℝ) + α1| - M := by
+      rcases le_total 0 ((u1 : ℝ) + α1) with h | h
+      · have := hsβ.abs_sub_le hM
+        rw [abs_of_nonneg h] at hwM ⊢
+        rwa [abs_of_nonneg (by linarith : (0 : ℝ) ≤ (u1 : ℝ) + α1 - M)] at this
+      · have := hsβ.abs_sub_le (F.unbounded.neg_mem hM)
+        rw [abs_of_nonpos h] at hwM ⊢
+        rw [Dyadic.coe_real_neg, abs_of_nonpos (by linarith : (u1 : ℝ) + α1 - -(M : ℝ) ≤ 0)]
+          at this
+        linarith
+    have hα2big : (2 : ℝ) ^ cM ≤ 2 * |(α2 : ℝ)| := by
+      have := abs_sub_abs_le_abs_sub (β1 : ℝ) ((u1 : ℝ) + α1)
+      rw [abs_sub_comm] at this
+      linarith
+    have hα2F : α2 ∈ F.unbounded := hsα.add_sub_mem (mem_unbounded_of_mem hz) hu2F
+    rcases (F.exp_le_canonicalExp (M : ℝ) hemin).lt_or_eq with hce | hce
+    · -- `cM > emin`: `xy` and `z + u2` have steps at least `2^cM`, so `u1` and `α1` reach
+      -- `2^(cM + p − 1)`, and `|w| ≥ 2^(cM + p) > M + 2^(cM − 1)`.
+      have hcM2 : (2 : ℝ) ^ cM = 2 * 2 ^ (cM - 1) := two_zpow_dbl cM
+      have hp0 := F.p_pos hp
+      have hreach : ∀ {t : ℝ} {r : Dyadic}, |(α2 : ℝ)| ≤ 2 ^ F.canonicalExp t / 2 → t ≠ 0 →
+          RoundsFinite F.unbounded (.nearest .toEven) t r →
+          (2 : ℝ) ^ (cM + p - 1) ≤ |(r : ℝ)| := by
+        intro t r ht ht0 hr
+        have hc : cM ≤ F.canonicalExp t := by
+          by_contra hlt
+          have : (2 : ℝ) ^ F.canonicalExp t ≤ 2 ^ (cM - 1) :=
+            zpow_le_zpow_right₀ one_le_two (by omega)
+          linarith
+        have hlog : cM + p - 1 ≤ Int.log 2 |t| := by
+          have hct := canonicalExp_expFinite hp hemin ht0
+          rcases le_total (Int.log 2 |t| + 1 - p) emin with h | h
+          · rw [max_eq_right h] at hct; omega
+          · rw [max_eq_left h] at hct; omega
+        have hlo := (zpow_le_zpow_right₀ one_le_two hlog).trans
+          (Int.zpow_log_le_self one_lt_two (abs_pos.mpr ht0))
+        have h2z : ((Dyadic.ofIntZpow 1 (cM + p - 1) : Dyadic) : ℝ) = 2 ^ (cM + p - 1) := by
+          rw [Dyadic.coe_ofIntZpow]; simp
+        have hmemk : Dyadic.ofIntZpow 1 (cM + p - 1) ∈ F.unbounded :=
+          F.zpow_mem_unbounded (by rw [hemin]; exact_mod_cast (by omega : emin ≤ cM + p - 1))
+        have := (hr.le_abs hrn hmemk (by rw [h2z]; exact zpow_pos two_pos _)
+          (by rw [h2z]; exact_mod_cast hlo)).1
+        rwa [h2z] at this
+      have hu1L := hreach hα2P hP0' hsu1
+      have hα1L := hreach hα2Z hzu0 hsα
+      have hMne : (M : ℝ) ≠ 0 := fun h => by
+        have := canonicalExp_zero F hemin
+        rw [← h] at this
+        omega
+      obtain ⟨mM, hmM⟩ := F.exists_mul_zpow_canonicalExp hM
+      have hmMp := F.abs_lt_of_mul_zpow_canonicalExp hp hMne hmM
+      have hMle : (M : ℝ) ≤ 2 ^ (cM + p) - 2 ^ cM := by
+        have hm1 : mM ≤ 2 ^ p - 1 := by have := le_abs_self mM; omega
+        have hm1' : (mM : ℝ) ≤ 2 ^ p - 1 := by exact_mod_cast hm1
+        rw [hmM, zpow_add₀ two_ne_zero, zpow_natCast]
+        nlinarith [zpow_pos (two_pos (α := ℝ)) cM]
+      have hsum : (2 : ℝ) ^ (cM + p) = 2 * 2 ^ (cM + p - 1) := two_zpow_dbl _
+      linarith [zpow_pos (two_pos (α := ℝ)) (cM - 1)]
+    · -- `cM = emin`: `α2` is a nonzero multiple of `2^emin`, more than `½·2^cM`.
+      have hq2 : Dyadic.quantumAtLeast F.exp α2 := hα2F.2.1
+      rw [hemin] at hq2
+      obtain ⟨k, hk⟩ := (Dyadic.quantumAtLeast_coe_real emin α2).mp hq2
+      have hk0 : k ≠ 0 := by rintro rfl; rw [Int.cast_zero, zero_mul] at hk; exact hα20 hk
+      have hke : (2 : ℝ) ^ emin ≤ |(α2 : ℝ)| := by
+        rw [hk, abs_mul, abs_of_pos (zpow_pos two_pos emin : (0 : ℝ) < 2 ^ emin)]
+        exact le_mul_of_one_le_left (zpow_pos two_pos _).le (by exact_mod_cast Int.one_le_abs hk0)
+      rw [hce] at hke
+      linarith [zpow_pos (two_pos (α := ℝ)) cM]
+  have hβ : twoSum F S O (.finite u1) (.finite α1) = (.finite β1, .finite (u1 + α1 - β1)) :=
+    twoSum_eq hrn hu1F hα1F fun ⟨r, hr, hnb⟩ => hnb (by
+      rw [RoundsFinite.unique hrn hr hsβ]; exact hMb _ hβM)
+  -- The core: `β1 − r1 ∈ F` and `w − r1 ∈ F` (`RoundsFinite.sub_mem_of_near`), with
+  -- `w` on the step `2^m`, `m = min(cexp xy, cexp (z + u2))`, and `|α2| ≤ 2^(m−1)`.
+  set m := min (F.canonicalExp (P : ℝ)) (F.canonicalExp ((z : ℝ) + u2))
+  have hme : emin ≤ m := le_min (F.exp_le_canonicalExp _ hemin) (F.exp_le_canonicalExp _ hemin)
+  have hwm : Dyadic.quantumAtLeast (m : QExp) (u1 + α1) := by
+    obtain ⟨c1, hc1⟩ := hsu1.exists_mul_zpow
+    obtain ⟨c2, hc2⟩ := hsα.exists_mul_zpow
+    exact Dyadic.quantumAtLeast_add
+      ((Dyadic.quantumAtLeast_coe_real m u1).mpr
+        ⟨_, hc1.trans (two_zpow_shift c1 (min_le_left _ _))⟩)
+      ((Dyadic.quantumAtLeast_coe_real m α1).mpr
+        ⟨_, hc2.trans (two_zpow_shift c2 (min_le_right _ _))⟩)
+  have hα2m : |(α2 : ℝ)| ≤ 2 ^ (m - 1) := by
+    rw [show m - 1 = m + -1 by ring, zpow_add₀ two_ne_zero, zpow_neg_one, ← div_eq_mul_inv]
+    rcases min_choice (F.canonicalExp (P : ℝ)) (F.canonicalExp ((z : ℝ) + u2)) with h | h <;>
+      rw [show m = _ from h] <;> assumption
+  have hsβ' : RoundsFinite F.unbounded (.nearest .toEven) ((u1 + α1 : Dyadic) : ℝ) β1 := by
+    rw [Dyadic.coe_real_add]; exact hsβ
+  have hsr1' : RoundsFinite F.unbounded (.nearest .toEven)
+      (((u1 + α1 : Dyadic) : ℝ) + α2) r1 := by
+    rw [hwv, sub_add_cancel]; exact hsr1
+  obtain ⟨hdF, hgF, hdb, hgb⟩ := hsβ'.sub_mem_of_near hp hemin hme hwm hα2m
+    (hsβ.add_sub_mem (mem_unbounded_of_mem hu1F) (mem_unbounded_of_mem hα1F)) hsr1'
+  have hr1M : |(r1 : ℝ)| ≤ M := hsr1.abs_le hrn hM hv
+  have hwβ : |((u1 + α1 - β1 : Dyadic) : ℝ)| ≤ M := by
+    have := hsβ.abs_sub_le (mem_unbounded_of_mem hu1F)
+    rw [show (u1 : ℝ) + α1 - u1 = α1 by ring] at this
+    rw [Dyadic.coe_real_sub, Dyadic.coe_real_add]; linarith
+  -- `γ = RN(RN(β1 − r1) + β2) = w − r1` exactly.
+  have hd : roundNE F S O (WithSpecial.finite β1 + -.finite r1).toReal = .finite (β1 - r1) := by
+    rw [show (WithSpecial.finite β1 + -.finite r1 : WithSpecial Dyadic) = .finite (β1 - r1) from
+      congrArg WithSpecial.finite (sub_eq_add_neg β1 r1).symm]
+    exact round_of_mem hrn hdF (hMb _ (hdb.trans (max_le hα2M (max_le hβM hr1M))))
+  have hg : roundNE F S O (WithSpecial.finite (β1 - r1) + .finite (u1 + α1 - β1)).toReal =
+      .finite (u1 + α1 - r1) := by
+    rw [show (WithSpecial.finite (β1 - r1) + .finite (u1 + α1 - β1) : WithSpecial Dyadic) =
+      .finite (u1 + α1 - r1) from congrArg WithSpecial.finite (by ring)]
+    exact round_of_mem hrn hgF (hMb _ (hgb.trans (max_le (max_le hα2M hwβ) (max_le hβM hr1M))))
+  -- `r2 = RN(γ + α2) = RN(v − r1)`, a multiple of the minimum quantum: it has the sign of
+  -- `v − r1`.
+  have hγα : ((u1 + α1 - r1 + α2 : Dyadic) : ℝ) = v - r1 := by
+    rw [Dyadic.coe_real_add, Dyadic.coe_real_sub, hwv]; ring
+  have hvr : |(v : ℝ) - r1| ≤ |(v : ℝ)| := by
+    have := hsr1.abs_sub_le F.unbounded.zero_mem
+    rwa [Dyadic.coe_real_zero, sub_zero] at this
+  set r2 := rndUnbounded F (.nearest .toEven) ((u1 + α1 - r1 + α2 : Dyadic) : ℝ) hrn
+  have hsr2 : RoundsFinite F.unbounded (.nearest .toEven)
+      ((u1 + α1 - r1 + α2 : Dyadic) : ℝ) r2 := rndUnbounded_satisfies _ _ _ _
+  have hr2 : roundNE F S O (WithSpecial.finite (u1 + α1 - r1) + .finite α2).toReal =
+      .finite r2 := hround (by rw [hγα]; linarith)
+  have hgrid : Dyadic.quantumAtLeast F.exp (u1 + α1 - r1 + α2) := by
+    rw [show u1 + α1 - r1 + α2 = P + z - r1 by rw [hα2_def, hu2_def]; ring, hemin]
+    exact Dyadic.quantumAtLeast_sub (Dyadic.quantumAtLeast_add hq (hemin ▸ hz.2.1))
+      (hemin ▸ hsr1.1.2.1)
+  have hsign := hsr2.sign_eq hgrid
+  rw [hγα] at hsign
+  simp only [fma, eftFma]
+  rw [hr1, hprod]
+  dsimp only
+  rw [hα]
+  dsimp only
+  rw [hβ]
+  dsimp only
+  rw [hd, hg, hr2, show (x : ℝ) * y + z = (v : ℝ) by rw [hv_def, hP]; push_cast; ring]
+  exact roundFinalize_eq hodd hsr1.isFaithfulRound hsign
+
+/-- **`fma` rounds to odd**: for values `x ∈ F₁`, `y ∈ F₂` and `z ∈ F₃` of `F`, with
+`Fᵢ`'s bound `Bᵢ`, `fma` returns the round-to-odd `x × y + z` when `F₁ ⊗ F₂`'s exponent is at
+least `F`'s (so `x × y` lies on `F`'s minimum quantum) and `B₁B₂ + B₃` is within `F`'s
+representable bound. -/
+theorem fma_eq (hodd : ¬ F.IsUndefined .toOdd) (hrep : Format.BoundRep F.toFormat) {p : ℕ}
+    (hp : F.p = p) {emin : ℤ} (hemin : F.exp = emin) {F₁ F₂ F₃ : Format}
+    {B₁ B₂ B₃ : NonNegDyadic} (hb₁ : F₁.b = B₁) (hb₂ : F₂.b = B₂) (hb₃ : F₃.b = B₃)
+    (hexp : F.exp ≤ (Format.opMul F₁ F₂).exp)
+    (hhigh : ∀ M : NonNegDyadic, F.b = M → (B₁.val : ℝ) * B₂.val + B₃.val ≤ M.val)
+    {x y z : Dyadic} (hx : x ∈ F) (hy : y ∈ F) (hz : z ∈ F) (hx₁ : x ∈ F₁) (hy₂ : y ∈ F₂)
+    (hz₃ : z ∈ F₃) :
+    fma F S O (.finite x) (.finite y) (.finite z) =
+      .finite (rndUnbounded F .toOdd ((x : ℝ) * y + z) hodd) := by
+  have hprod : x * y ∈ Format.opMul F₁ F₂ := Format.mul_subset_finite F₁ F₂ ⟨x, hx₁, y, hy₂, rfl⟩
+  have hq := hemin ▸ Dyadic.quantumAtLeast_anti hexp hprod.2.1
+  set T : ℝ := |((x * y : Dyadic) : ℝ)| + |(z : ℝ)|
+  cases hb : F.b using Bound.recTopCoe with
+  | top =>
+    -- No bound: any power of two above `T` will do.
+    set k := max emin (Int.log 2 T + 1)
+    refine fma_eq_of_le hodd hp hemin hx hy hz hq (M := Dyadic.ofIntZpow 1 k)
+      (F.zpow_mem_unbounded (by rw [hemin]; exact_mod_cast le_max_left _ _))
+      (fun d _ => by rw [hb]; trivial) ?_
+    rw [Dyadic.coe_ofIntZpow, Int.cast_one, one_mul]
+    have := Int.lt_zpow_succ_log_self one_lt_two T
+    exact (by exact_mod_cast this.le : T ≤ 2 ^ (Int.log 2 T + 1)).trans
+      (zpow_le_zpow_right₀ one_le_two (le_max_right _ _))
+  | coe B =>
+    have hbound : ∀ {G : Format} {C : NonNegDyadic} {t : Dyadic}, G.b = C → t ∈ G →
+        |(t : ℝ)| ≤ C.val := by
+      intro G C t hG ht
+      have h := ht.2.2
+      rw [hG] at h
+      exact abs_coe_real_le_of_boundOK h
+    have h1 := hbound hb₁ hx₁
+    have h2 := hbound hb₂ hy₂
+    have h3 := hbound hb₃ hz₃
+    have hxy : |((x * y : Dyadic) : ℝ)| ≤ B₁.val * B₂.val := by
+      rw [Dyadic.coe_real_mul, abs_mul]
+      exact mul_le_mul h1 h2 (abs_nonneg _) ((abs_nonneg _).trans h1)
+    refine fma_eq_of_le hodd hp hemin hx hy hz hq (M := B.val) (hrep B hb)
+      (fun d hd => by rw [hb]; exact boundOK_coe_of_abs_le hd) ?_
+    linarith [hhigh B hb]
 
 end Mpfx.Eft

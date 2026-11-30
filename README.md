@@ -169,6 +169,7 @@ into its format `F` (`Eft.roundNE F S O`); the result is round-to-odd in the sam
 | `add`, `sub` round to odd for `x ∈ F₁`, `y ∈ F₂` with `F₁ ⊕ F₂` within `F`'s bound | `Eft.add_eq`, `Eft.sub_eq`; `not_overflows_of_boundOK` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Monotone.lean` |
 | `sqrt` rounds to odd for positive `x ∈ F₁` with `F₁.exp ≥ emin + 2p − 1` and `≥ 2·emin + 4p` (`p ≥ 2`, bound `≥ 9`) | `Eft.sqrt_eq`; `RoundsFinite.abs_sub_le_mul`, `RoundsFinite.le_abs` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Error.lean` |
 | `div` rounds to odd for `x ∈ F₁`, nonzero `y ∈ F₂` with every nonzero `\|x/y\| ≥ 2^K`, `K ≥ emin + 2p − 1`, `K + e₂ ≥ emin + p − 1`, and `B₁ ≤ 2^e₂·M` | `Eft.div_eq` | `Mpfx/Eft.lean` |
+| `fma` (`eft_fma`, ErrFma) rounds to odd for `x ∈ F₁`, `y ∈ F₂`, `z ∈ F₃` with `F₁ ⊗ F₂`'s exponent at least `F`'s and `B₁B₂ + B₃` within `F`'s bound | `Eft.fma_eq`; `RoundsFinite.sub_mem_of_near`, `RoundsFinite.mul_sub_mem` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Error.lean` |
 | `mul` (`two_prod` by FMA) rounds to odd for `x ∈ F₁`, `y ∈ F₂` with `F₁ ⊗ F₂` within `F`'s bound and its exponent at least `F`'s | `Eft.mul_eq`; `RoundsFinite.sign_eq` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Error.lean` |
 
 Remaining operations and their edge cases are in
@@ -311,7 +312,7 @@ standard axioms.
 | `Mpfx/Rounding/Special.lean` | `maxFinite` and the standard maps: `SpecialMap.exact`/`saturate`/`toNaN`, `OverflowMap.ieee`/`saturate`/`toNaN`. |
 | `Mpfx/Rounding/Ulp.lean` | `ulp`, `rndDown`/`rndUp`/`midp`, nearest rounding around the midpoint. |
 | `Mpfx/Rounding/Neighbor.lean` | `nextUp`/`nextDown`; off the grid, the round-down and round-up are adjacent and alternate in parity. |
-| `Mpfx/Rounding/Error.lean` | Exact operations: Sterbenz, Fast2Sum's middle step, the error of a nearest sum; rounding keeps the sign of a multiple of the minimum quantum. |
+| `Mpfx/Rounding/Error.lean` | Exact operations: Sterbenz, Fast2Sum's middle step, the errors of a nearest sum and product, two nearest roundings of nearby values (ErrFma's core); rounding keeps the sign of a multiple of the minimum quantum. |
 | `Mpfx/DoubleRounding/Basic.lean` | §5.2 positive rules (finite form), except RTO→RN; `rndExact`. |
 | `Mpfx/DoubleRounding/Nearest.lean` | `roundsRTO_RN_finite`. |
 | `Mpfx/DoubleRounding/Total.lean` | §5.2 positive rules (total form) from one locality theorem, `LocalDoubleRounding`; agreement in bound under plain containment. |
@@ -319,7 +320,7 @@ standard axioms.
 | `Mpfx/DoubleRounding/Counterexample.lean`, `Counterexample/` | §5.2 counterexamples. |
 | `Mpfx/DoubleRounding/NearestMidpoint.lean` | Nearest double rounding below the midpoint (Roux Lemma 16). |
 | `Mpfx/DoubleRounding/{Mul,Add,Sqrt,Div}.lean` | Roux: `×`, `+`/`−`, `√`, `/`. |
-| `Mpfx/Eft.lean` | mpfx's `engine_eft.hpp`: `round_finalize`, `two_sum`, `two_prod`, `two_sqrt`, `two_div`; `add`, `sub`, `mul`, `sqrt`, `div`. |
+| `Mpfx/Eft.lean` | mpfx's `engine_eft.hpp`: `round_finalize`, `two_sum`, `two_prod`, `two_sqrt`, `two_div`, `eft_fma`; `add`, `sub`, `mul`, `sqrt`, `div`, `fma`. |
 | `MpfxTest/` | `lake test` examples: the maps against IEEE 754 §7.4, IEEE double rounding. |
 | `Fpy/Value.lean`, `Syntax.lean`, `Semantics.lean` | FPy values, syntax, semantics, determinism. |
 | `Fpy/Ops.lean` | FPy's operators on `Num`, `RoundCtx`, the signature `fpy`. |

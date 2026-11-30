@@ -1,5 +1,5 @@
 import Mpfx.Rounding.Monotone
-import Mpfx.Rounding.Ulp
+import Mpfx.Rounding.Neighbor
 
 /-!
 # Exact operations
@@ -280,5 +280,280 @@ theorem RoundsFinite.abs_sub_le_mul {F : FiniteFormat} {tb : TieBreak} {p : ℕ}
     mul_comm]
   exact mul_le_mul_of_nonneg_left (Int.zpow_log_le_self one_lt_two (abs_pos.mpr hx))
     (zpow_pos two_pos _).le
+
+/-- **The error of a nearest product is a value of `F`** when the product lies on the
+minimum quantum (Flocq `mult_error_FLT`, under a weaker hypothesis). -/
+theorem RoundsFinite.mul_sub_mem {F : FiniteFormat} {tb : TieBreak} {p : ℕ} (hp : F.p = p)
+    {e : ℤ} (hexp : F.exp = (e : QExp)) {x y u : Dyadic} (hx : x ∈ F.unbounded)
+    (hy : y ∈ F.unbounded) (hq : Dyadic.quantumAtLeast (e : QExp) (x * y))
+    (hu : RoundsFinite F.unbounded (.nearest tb) ((x * y : Dyadic) : ℝ) u) :
+    x * y - u ∈ F.unbounded := by
+  by_cases hxy : ((x * y : Dyadic) : ℝ) = 0
+  · have h0 : RoundsFinite F.unbounded (.nearest tb) 0 u := hxy ▸ hu
+    rw [show x * y - u = 0 from eq_zero_of_coe_real_zero (by
+      rw [Dyadic.coe_real_sub, hxy, RoundsFinite.eq_zero_of_zero h0, Dyadic.coe_real_zero,
+        sub_zero])]
+    exact F.unbounded.zero_mem
+  have hx0 : (x : ℝ) ≠ 0 := fun h => hxy (by rw [Dyadic.coe_real_mul, h, zero_mul])
+  have hy0 : (y : ℝ) ≠ 0 := fun h => hxy (by rw [Dyadic.coe_real_mul, h, mul_zero])
+  obtain ⟨mx, hmx⟩ := F.exists_mul_zpow_canonicalExp hx
+  obtain ⟨my, hmy⟩ := F.exists_mul_zpow_canonicalExp hy
+  have hmxp := F.abs_lt_of_mul_zpow_canonicalExp hp hx0 hmx
+  have hmyp := F.abs_lt_of_mul_zpow_canonicalExp hp hy0 hmy
+  set cx := F.canonicalExp x
+  set cy := F.canonicalExp y
+  -- `xy` and its rounding lie on `2^G`, `G = max(cexp x + cexp y, e)`.
+  set G := max (cx + cy) e
+  have hxyG : ∃ k : ℤ, ((x * y : Dyadic) : ℝ) = k * 2 ^ G := by
+    rcases max_choice (cx + cy) e with h | h
+    · rw [show G = cx + cy from h, Dyadic.coe_real_mul, hmx, hmy, zpow_add₀ two_ne_zero]
+      exact ⟨mx * my, by push_cast; ring⟩
+    · rw [show G = e from h]; exact (Dyadic.quantumAtLeast_coe_real e _).mp hq
+  obtain ⟨k₁, hk₁⟩ := hxyG
+  obtain ⟨k₂, hk₂⟩ := hu.mul_zpow_of_mul_zpow hk₁
+  -- `|xy − u| ≤ ulp(xy)/2 ≤ 2^(G+p)`.
+  have hlt : ∀ {z : Dyadic} {m : ℤ} {c : ℤ}, (z : ℝ) = m * 2 ^ c → |m| < (2 : ℤ) ^ p →
+      |(z : ℝ)| < 2 ^ (c + p) := by
+    intro z m c hz hm
+    have hm' : |(m : ℝ)| < 2 ^ p := by exact_mod_cast hm
+    rw [hz, abs_mul, abs_of_pos (zpow_pos two_pos c : (0 : ℝ) < 2 ^ c), zpow_add₀ two_ne_zero,
+      zpow_natCast, mul_comm ((2 : ℝ) ^ c)]
+    exact mul_lt_mul_of_pos_right hm' (zpow_pos two_pos c)
+  have hlog : Int.log 2 |((x * y : Dyadic) : ℝ)| < cx + cy + 2 * p := by
+    refine (Int.lt_zpow_iff_log_lt one_lt_two (abs_pos.mpr hxy)).mp ?_
+    have h := mul_lt_mul'' (hlt hmx hmxp) (hlt hmy hmyp) (abs_nonneg _) (abs_nonneg _)
+    rw [← abs_mul, ← Dyadic.coe_real_mul, ← zpow_add₀ two_ne_zero] at h
+    rwa [show cx + cy + 2 * (p : ℤ) = cx + p + (cy + p) by ring]
+  have hcexp : F.canonicalExp ((x * y : Dyadic) : ℝ) ≤ G + p + 1 :=
+    (F.canonicalExp_le_iff hxy).mpr ⟨fun p' hp' => by
+      rw [hp] at hp'; have := Nat.cast_injective hp'; subst this; omega,
+      fun e' he' => by rw [hexp] at he'; have := WithBot.coe_injective he'; subst this; omega⟩
+  have herr := nearest_error_le_half_ulp hu
+  rw [ulp_of_ne_zero F hxy] at herr
+  have hk : |k₁ - k₂| ≤ (2 : ℤ) ^ p := by
+    have hdiff : ((x * y : Dyadic) : ℝ) - u = ((k₁ - k₂ : ℤ) : ℝ) * 2 ^ G := by
+      rw [hk₁, hk₂]; push_cast; ring
+    have hb : |((x * y : Dyadic) : ℝ) - u| ≤ 2 ^ p * 2 ^ G :=
+      calc |((x * y : Dyadic) : ℝ) - u| ≤ 2 ^ F.canonicalExp ((x * y : Dyadic) : ℝ) / 2 := by
+            rwa [abs_sub_comm]
+        _ ≤ 2 ^ (G + p + 1) / 2 := by gcongr; exact one_le_two
+        _ = 2 ^ p * 2 ^ G := by
+            rw [zpow_add_one₀ two_ne_zero, zpow_add₀ two_ne_zero, zpow_natCast]; ring
+    rw [hdiff, abs_mul, abs_of_pos (zpow_pos two_pos G : (0 : ℝ) < 2 ^ G)] at hb
+    exact_mod_cast le_of_mul_le_mul_right hb (zpow_pos two_pos G)
+  have hmem := ofIntZpow_mem_unbounded F (k := k₁ - k₂) (e := G)
+    (fun {e'} he' => by rw [hexp] at he'; have := WithBot.coe_injective he'; omega)
+    (fun {p'} hp' => by rw [hp] at hp'; have := Nat.cast_injective hp'; subst this; exact hk)
+  convert hmem using 1
+  exact Dyadic.ext_real (by
+    rw [Dyadic.coe_ofIntZpow, Dyadic.coe_real_sub, hk₁, hk₂]; push_cast; ring)
+
+/-- **Nearest roundings of two nearby values**, the core of ErrFma (Boldo, Muller, "Exact
+and Approximated Error of the FMA", IEEE TC 60(2), 2011); this proof is independent. Let `w`
+be a multiple of `2^m`, `β₁` its nearest rounding with `w − β₁ ∈ F`, and `|a| ≤ 2^(m−1)`.
+The nearest rounding `r₁` of `w + a` has `β₁ − r₁ ∈ F` and `w − r₁ ∈ F`, each at most
+`2|a|`, `|w − β₁|` or `max(|β₁|, |r₁|)`. -/
+theorem RoundsFinite.sub_mem_of_near {F : FiniteFormat} {tb : TieBreak} {p : ℕ}
+    (hp : F.p = p) {e m : ℤ} (hexp : F.exp = (e : QExp)) (hm : e ≤ m) {w a β₁ r₁ : Dyadic}
+    (hw : Dyadic.quantumAtLeast (m : QExp) w) (ha : |(a : ℝ)| ≤ 2 ^ (m - 1))
+    (hβ : RoundsFinite F.unbounded (.nearest tb) (w : ℝ) β₁) (hβ₂ : w - β₁ ∈ F.unbounded)
+    (hr : RoundsFinite F.unbounded (.nearest tb) ((w : ℝ) + a) r₁) :
+    β₁ - r₁ ∈ F.unbounded ∧ w - r₁ ∈ F.unbounded ∧
+      |((β₁ - r₁ : Dyadic) : ℝ)| ≤ max (2 * |(a : ℝ)|) (max |(β₁ : ℝ)| |(r₁ : ℝ)|) ∧
+      |((w - r₁ : Dyadic) : ℝ)| ≤
+        max (max (2 * |(a : ℝ)|) |((w - β₁ : Dyadic) : ℝ)|) (max |(β₁ : ℝ)| |(r₁ : ℝ)|) := by
+  obtain ⟨k, hk⟩ := (Dyadic.quantumAtLeast_coe_real m w).mp hw
+  have hp0 := F.p_pos hp
+  have h2m : (2 : ℝ) ^ m = 2 * 2 ^ (m - 1) := two_zpow_dbl m
+  have hpos : ∀ j : ℤ, (0 : ℝ) < 2 ^ j := fun j => zpow_pos two_pos j
+  have hzmem : ∀ {j : ℤ}, e ≤ j → Dyadic.ofIntZpow 1 j ∈ F.unbounded := fun hj =>
+    F.zpow_mem_unbounded (by rw [hexp]; exact_mod_cast hj)
+  have h2z : ∀ j : ℤ, ((Dyadic.ofIntZpow 1 j : Dyadic) : ℝ) = 2 ^ j := fun j => by
+    rw [Dyadic.coe_ofIntZpow]; simp
+  have hshift : ∀ {i j : ℤ}, i ≤ j → (2 : ℝ) ^ j = ((2 ^ (j - i).toNat : ℤ) : ℝ) * 2 ^ i := by
+    intro i j hij
+    push_cast
+    rw [← zpow_natCast, ← zpow_add₀ two_ne_zero, Int.toNat_of_nonneg (by omega)]
+    congr 1; ring
+  -- A nonzero multiple of `2^j` is at least `2^j`.
+  have hmul : ∀ {z : ℝ} {j : ℤ} {n : ℤ}, z = n * 2 ^ j → z ≠ 0 → (2 : ℝ) ^ j ≤ |z| := by
+    intro z j n hz hz0
+    have hn : n ≠ 0 := by rintro rfl; simp [hz] at hz0
+    rw [hz, abs_mul, abs_of_pos (hpos j)]
+    exact le_mul_of_one_le_left (hpos j).le (by exact_mod_cast Int.one_le_abs hn)
+  by_cases hwF : w ∈ F.unbounded
+  · -- `w ∈ F`: `β₁ = w`, and `|w − r₁| ≤ 2|a|` lies on a grid at most `p` digits below `2^m`.
+    obtain rfl : β₁ = w := RoundsFinite.eq_of_mem hwF hβ
+    have hwr : |((β₁ - r₁ : Dyadic) : ℝ)| ≤ 2 * |(a : ℝ)| := by
+      have h := hr.abs_sub_le hwF
+      rw [show (β₁ : ℝ) + a - β₁ = a by ring] at h
+      rw [Dyadic.coe_real_sub]
+      calc |(β₁ : ℝ) - r₁| = |((β₁ : ℝ) + a - r₁) - a| := by ring_nf
+        _ ≤ |(β₁ : ℝ) + a - r₁| + |(a : ℝ)| := abs_sub _ _
+        _ ≤ 2 * |(a : ℝ)| := by linarith
+    have hmem : β₁ - r₁ ∈ F.unbounded := by
+      by_cases hw0 : (β₁ : ℝ) = 0
+      · rw [show β₁ - r₁ = -r₁ from Dyadic.ext_real (by push_cast; rw [hw0]; ring)]
+        exact F.unbounded.neg_mem hr.1
+      have hwm := hmul hk hw0
+      have hv : (2 : ℝ) ^ (m - 1) ≤ |(β₁ : ℝ) + a| := by
+        have h := abs_sub_abs_le_abs_sub (β₁ : ℝ) (-(a : ℝ))
+        rw [abs_neg, sub_neg_eq_add] at h
+        linarith
+      have hv0 : (β₁ : ℝ) + a ≠ 0 := fun h => by rw [h, abs_zero] at hv; linarith [hpos (m - 1)]
+      obtain ⟨c, hc⟩ := hr.exists_mul_zpow
+      set cv := F.canonicalExp ((β₁ : ℝ) + a)
+      have hcv : m - p ≤ cv := by
+        have h1 := F.log_sub_p_le_canonicalExp hv0 hp
+        have h2 := (Int.zpow_le_iff_le_log one_lt_two (abs_pos.mpr hv0)).mp (by exact_mod_cast hv)
+        omega
+      have hcve : e ≤ cv := F.exp_le_canonicalExp _ hexp
+      set g := min m cv
+      obtain ⟨n, hn⟩ : ∃ n : ℤ, ((β₁ - r₁ : Dyadic) : ℝ) = n * 2 ^ g := by
+        refine ⟨k * 2 ^ (m - g).toNat - c * 2 ^ (cv - g).toNat, ?_⟩
+        rw [Dyadic.coe_real_sub, hk, hc, two_zpow_shift k (min_le_left m cv),
+          two_zpow_shift c (min_le_right m cv)]
+        push_cast; ring
+      have hnb : |n| ≤ (2 : ℤ) ^ p := by
+        have h1 : |(n : ℝ)| * 2 ^ g ≤ 2 ^ p * 2 ^ g := by
+          rw [← abs_of_pos (hpos g), ← abs_mul, ← hn, abs_of_pos (hpos g)]
+          calc |((β₁ - r₁ : Dyadic) : ℝ)| ≤ 2 * |(a : ℝ)| := hwr
+            _ ≤ 2 ^ m := by linarith
+            _ ≤ 2 ^ (g + p) := zpow_le_zpow_right₀ one_le_two (by omega)
+            _ = 2 ^ p * 2 ^ g := by rw [zpow_add₀ two_ne_zero, zpow_natCast, mul_comm]
+        exact_mod_cast le_of_mul_le_mul_right h1 (hpos g)
+      have := ofIntZpow_mem_unbounded F (k := n) (e := g)
+        (fun {e'} he' => by rw [hexp] at he'; have := WithBot.coe_injective he'; omega)
+        (fun {p'} hp' => by rw [hp] at hp'; have := Nat.cast_injective hp'; subst this; exact hnb)
+      rwa [show Dyadic.ofIntZpow n g = β₁ - r₁ from
+        Dyadic.ext_real (by rw [Dyadic.coe_ofIntZpow, hn])] at this
+    exact ⟨hmem, hmem, le_max_of_le_left hwr, le_max_of_le_left (le_max_of_le_left hwr)⟩
+  -- `w ∉ F`: `w` is at least `2^m` from its neighbours `d < u`, so `w + a ∈ (d, u)`.
+  have hw0 : (w : ℝ) ≠ 0 := fun h => hwF (by
+    rw [eq_zero_of_coe_real_zero h]; exact F.unbounded.zero_mem)
+  set cw := F.canonicalExp (w : ℝ) with hcw_def
+  have hcw : m < cw := by
+    by_contra hle
+    exact hwF (F.mem_unbounded_of_mul_zpow_canonicalExp
+      (hk.trans (two_zpow_shift k (not_lt.mp hle))))
+  set d := rndDown F w
+  set u := rndUp F w
+  have hdw : (d : ℝ) < w := lt_of_le_of_ne (rndDown_le F w) fun h =>
+    hwF (Dyadic.ext_real h ▸ rndDown_mem F w)
+  have hwu : (w : ℝ) < u := lt_of_le_of_ne (le_rndUp F w) fun h =>
+    hwF (Dyadic.ext_real h.symm ▸ rndUp_mem F w)
+  have hud : (u : ℝ) = d + 2 ^ cw := by
+    rw [rndUp_eq_rndDown_add_ulp F hdw, ulp_of_ne_zero F hw0]
+  obtain ⟨kd, hkd⟩ : ∃ j : ℤ, (d : ℝ) = j * 2 ^ m := by
+    obtain ⟨j, hj⟩ : ∃ j : ℤ, (d : ℝ) = j * 2 ^ cw :=
+      ⟨_, by rw [show d = rndDown F w from rfl, rndDown_eq, Dyadic.coe_ofIntZpow]⟩
+    exact ⟨_, hj.trans (two_zpow_shift j hcw.le)⟩
+  have hcwm : (2 : ℝ) ^ cw = (2 ^ (cw - m).toNat : ℤ) * 2 ^ m := hshift hcw.le
+  have hwd : (2 : ℝ) ^ m ≤ w - d := by
+    have h := hmul (z := (w : ℝ) - d) (j := m) (n := k - kd) (by rw [hk, hkd]; push_cast; ring)
+      (by linarith)
+    rwa [abs_of_pos (by linarith)] at h
+  have huw : (2 : ℝ) ^ m ≤ u - w := by
+    have h := hmul (z := (u : ℝ) - w) (j := m) (n := kd + 2 ^ (cw - m).toNat - k)
+      (by rw [hud, hcwm, hk, hkd]; push_cast; ring) (by linarith)
+    rwa [abs_of_pos (by linarith)] at h
+  have hav := _root_.abs_le.mp ha
+  have hvd : (d : ℝ) < w + a := by linarith
+  have hvu : (w : ℝ) + a < u := by linarith
+  -- `d` and `u` are the round-down and round-up of `w + a`.
+  have hdown : rndDown F ((w : ℝ) + a) = d := RoundsFinite.unique (not_isUndefined_toNegative _)
+    (rndDown_spec F _) ⟨rndDown_mem F w, hvd.le, fun z hz hzv => by
+      rcases le_total (z : ℝ) w with h | h
+      · exact rndDown_max F w hz h
+      · linarith [rndUp_min F w hz h]⟩
+  have hup : rndUp F ((w : ℝ) + a) = u := RoundsFinite.unique (not_isUndefined_toPositive _)
+    (rndUp_spec F _) ⟨rndUp_mem F w, hvu.le, fun z hz hzv => by
+      rcases le_total (z : ℝ) w with h | h
+      · linarith [rndDown_max F w hz h]
+      · exact rndUp_min F w hz h⟩
+  have hβdu := hβ.isFaithfulRound.eq_or_eq (rndDown_spec F w) (rndUp_spec F w)
+  have hrdu := hr.isFaithfulRound.eq_or_eq (rndDown_spec F _) (rndUp_spec F _)
+  rw [hdown, hup] at hrdu
+  have hcwe : e ≤ cw - 1 := by omega
+  by_cases heq : β₁ = r₁
+  · subst heq
+    rw [sub_self]
+    refine ⟨F.unbounded.zero_mem, hβ₂, ?_, le_max_of_le_left (le_max_right _ _)⟩
+    rw [Dyadic.coe_real_zero, abs_zero]; positivity
+  -- `β₁ ≠ r₁`: the midpoint `μ` of `d` and `u` lies between `w` and `w + a`, so `μ = w`.
+  have hμ : (w : ℝ) = d + 2 ^ (cw - 1) := by
+    have hcw2 : (2 : ℝ) ^ cw = 2 * 2 ^ (cw - 1) := two_zpow_dbl cw
+    obtain ⟨j, hj⟩ : ∃ j : ℤ, (d : ℝ) + 2 ^ (cw - 1) - w = j * 2 ^ m := by
+      refine ⟨kd + 2 ^ (cw - 1 - m).toNat - k, ?_⟩
+      rw [hkd, hk, hshift (show m ≤ cw - 1 by omega)]; push_cast; ring
+    have hjb : |(d : ℝ) + 2 ^ (cw - 1) - w| ≤ 2 ^ (m - 1) := by
+      rcases hβdu with h1 | h1 <;> rcases hrdu with h2 | h2
+      · exact absurd (h1.trans h2.symm) heq
+      · -- `β₁ = d`, `r₁ = u`: `w ≤ μ ≤ w + a`.
+        have c1 := hβ.abs_sub_le (rndUp_mem F w)
+        have c2 := hr.abs_sub_le (rndDown_mem F w)
+        rw [h1] at c1; rw [h2] at c2
+        rw [abs_of_pos (by linarith : (0 : ℝ) < w - d), abs_of_neg (by linarith : (w : ℝ) - u < 0)]
+          at c1
+        rw [abs_of_pos (by linarith : (0 : ℝ) < w + a - d),
+          abs_of_neg (by linarith : (w : ℝ) + a - u < 0)] at c2
+        rw [_root_.abs_le]; constructor <;> linarith
+      · -- `β₁ = u`, `r₁ = d`: `w + a ≤ μ ≤ w`.
+        have c1 := hβ.abs_sub_le (rndDown_mem F w)
+        have c2 := hr.abs_sub_le (rndUp_mem F w)
+        rw [h1] at c1; rw [h2] at c2
+        rw [abs_of_pos (by linarith : (0 : ℝ) < w - d), abs_of_neg (by linarith : (w : ℝ) - u < 0)]
+          at c1
+        rw [abs_of_pos (by linarith : (0 : ℝ) < w + a - d),
+          abs_of_neg (by linarith : (w : ℝ) + a - u < 0)] at c2
+        rw [_root_.abs_le]; constructor <;> linarith
+      · exact absurd (h1.trans h2.symm) heq
+    by_contra hne
+    have := hmul hj (by intro h; exact hne (by linarith))
+    linarith [hpos (m - 1)]
+  have hne' : ∀ {s t : Dyadic}, (s : ℝ) - t = -(2 : ℝ) ^ cw ∨ (s : ℝ) - t = 2 ^ cw →
+      s - t ∈ F.unbounded := by
+    intro s t h
+    rcases h with h | h
+    · rw [show s - t = -Dyadic.ofIntZpow 1 cw from Dyadic.ext_real (by
+        rw [Dyadic.coe_real_sub, h, Dyadic.coe_real_neg, h2z])]
+      exact F.unbounded.neg_mem (hzmem (by omega))
+    · rw [show s - t = Dyadic.ofIntZpow 1 cw from Dyadic.ext_real (by
+        rw [Dyadic.coe_real_sub, h, h2z])]
+      exact hzmem (by omega)
+  have hhalf : ∀ {t : Dyadic}, (w : ℝ) - t = -(2 : ℝ) ^ (cw - 1) ∨ (w : ℝ) - t = 2 ^ (cw - 1) →
+      w - t ∈ F.unbounded := by
+    intro t h
+    rcases h with h | h
+    · rw [show w - t = -Dyadic.ofIntZpow 1 (cw - 1) from Dyadic.ext_real (by
+        rw [Dyadic.coe_real_sub, h, Dyadic.coe_real_neg, h2z])]
+      exact F.unbounded.neg_mem (hzmem hcwe)
+    · rw [show w - t = Dyadic.ofIntZpow 1 (cw - 1) from Dyadic.ext_real (by
+        rw [Dyadic.coe_real_sub, h, h2z])]
+      exact hzmem hcwe
+  have hcw2 : (2 : ℝ) ^ cw = 2 * 2 ^ (cw - 1) := two_zpow_dbl cw
+  have hpcw := hpos (cw - 1)
+  -- `d` and `u` lie on one side of `0 ∈ F`, so their gap is at most the larger of them.
+  have hdu : (u : ℝ) - d ≤ max |(d : ℝ)| |(u : ℝ)| := by
+    rcases lt_or_gt_of_ne hw0 with h | h
+    · have := rndUp_min F w F.unbounded.zero_mem (by rw [Dyadic.coe_real_zero]; exact h.le)
+      rw [Dyadic.coe_real_zero] at this
+      exact le_max_of_le_left (by rw [abs_of_neg (by linarith)]; linarith)
+    · have := rndDown_max F w F.unbounded.zero_mem (by rw [Dyadic.coe_real_zero]; exact h.le)
+      rw [Dyadic.coe_real_zero] at this
+      exact le_max_of_le_right (by rw [abs_of_pos (by linarith)]; linarith)
+  rcases hβdu with h1 | h1 <;> rcases hrdu with h2 | h2
+  · exact absurd (h1.trans h2.symm) heq
+  · rw [h1, h2]
+    refine ⟨hne' (.inl (by linarith)), hhalf (.inl (by linarith)), ?_, ?_⟩ <;>
+      rw [Dyadic.coe_real_sub]
+    · rw [abs_of_neg (by linarith)]; exact le_max_of_le_right (by linarith)
+    · rw [abs_of_neg (by linarith)]; exact le_max_of_le_right (by linarith)
+  · rw [h1, h2]
+    refine ⟨hne' (.inr (by linarith)), hhalf (.inr (by linarith)), ?_, ?_⟩ <;>
+      rw [Dyadic.coe_real_sub]
+    · rw [abs_of_pos (by linarith), max_comm |(u : ℝ)|]; exact le_max_of_le_right (by linarith)
+    · rw [abs_of_pos (by linarith), max_comm |(u : ℝ)|]; exact le_max_of_le_right (by linarith)
+  · exact absurd (h1.trans h2.symm) heq
 
 end Mpfx

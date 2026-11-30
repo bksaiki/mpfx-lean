@@ -31,10 +31,47 @@ exact-rational simulation over small IEEE-like formats before proving each one.
 
 | Op | Suspected failure | Candidate side condition |
 |---|---|---|
-| fma | intermediate overflow gives `inf − inf = NaN`, and `round_finalize` can return NaN; ErrFma (Boldo–Muller 2011) assumes no underflow | ErrFma's conditions and no intermediate overflow |
 | add3, add4 | unknown whether two (three) distillation passes make `a[0]` faithful | test first |
 | all | `h = ±0` with `l ≠ 0` of the opposite sign: the C++ computes `0 − 1`, a NaN pattern | appears impossible for add/sub/mul/div/sqrt |
 
-Done: `add`, `sub`, `mul`, `sqrt`, `div`. The sqrt and div conditions are sufficient,
-not tight. Also open: overflow (the C++ release build saturates to `±maxFinite`;
+Done: `add`, `sub`, `mul`, `sqrt`, `div`, `fma`. The sqrt and div conditions are
+sufficient, not tight. Also open: overflow (the C++ release build saturates to `±maxFinite`;
 debug builds assert).
+
+## fma: proof (mechanized as `fma_eq`)
+
+`eft_fma` is ErrFma (Boldo, Muller, "Exact and Approximated Error of the FMA",
+IEEE TC 60(2), 2011, Algorithm 5). Their Theorem 1, and Flocq's `ErrFMA_correct_simpl`
+(`src/Pff/Pff2Flocq.v`), assume magnitude bounds on `a·x` and `y`. Simulation (exhaustive,
+`p = 2..5`, normal and subnormal) showed the grid condition of `mul_eq` suffices; the proof
+below is independent. Steps 1 and 4 are `RoundsFinite.mul_sub_mem` and
+`RoundsFinite.sub_mem_of_near`.
+
+Notation: `F = A(p, e, ∞)`, `RN` ties-to-even, `x·y ∈ 2^e ℤ`.
+
+1. `two_prod` is exact: with `G = max(cexp x + cexp y, e)`, `xy` and `u1 = RN(xy)` lie in
+   `2^G ℤ`, and `|xy − u1| ≤ ulp(xy)/2 ≤ 2^(G+p)`.
+2. Both `two_sum`s are exact (`fastTwoSum_eq`), so `v = xy + z = w + α2` for `w = u1 + α1`,
+   and `β2 = w − β1 ∈ F`.
+3. With `m = min(cexp(xy), cexp(z + u2))`: `w ∈ 2^m ℤ`, and `|α2| ≤ 2^(m−1)`
+   (`|α2| ≤ ulp(z + u2)/2`, and `|α2| ≤ |u2| ≤ ulp(xy)/2` since `z ∈ F` is a candidate).
+4. **Lemma L.** For `w ∈ 2^m ℤ` (`m ≥ e`), `β1 = RN(w)` with `w − β1 ∈ F`, `a ∈ 2^e ℤ`,
+   `|a| ≤ 2^(m−1)`, `r1 = RN(w + a)`: `β1 − r1 ∈ F` and `w − r1 ∈ F`.
+   * `w ∈ F`: `β1 = w`. If `m = e` then `a = 0`. Otherwise `w/2 ∈ F` and `|a| ≤ |w|/2`, so
+     `w/2 ≤ r1 ≤ 2w` and Sterbenz applies.
+   * `w ∉ F`: `cexp w > m`, so `w` is at least `2^m` from its neighbours `d < u`, and
+     `w + a ∈ (d, u)`: `r1 ∈ {d, u}`. If `r1 ≠ β1`, the midpoint, a multiple of `2^m`, is
+     within `2^(m−1)` of `w`, so equals `w`; the differences are `±ulp w` and `±ulp w / 2`.
+5. Hence `γ = RN(RN(β1 − r1) + β2) = w − r1` and `γ + α2 = v − r1`, a multiple of `2^e`:
+   `r2 = RN(v − r1)` has its sign (`RoundsFinite.sign_eq`), and `roundFinalize_eq` applies.
+
+Overflow: `|xy| + |z| ≤ M` (a value `M` of `F` within bound) suffices, and simulation shows
+no constant `c < 1` would be safe in `c·|…| ≤ M`: failures start at `|xy| + |z| ≈ 1.02 M`.
+Every rounded input is at most `|xy| + |z|` except `w = u1 + α1`, which can pass `M` by
+`|α2|`; then `|β1| > M` would force `|α2| = ½·2^cexp M` and `u1`, `α1` into `M`'s binade
+with one sign, so `|w| ≥ 2^(cexp M + p) > M + ½·2^cexp M`.
+
+Requiring only `|xy| ≤ M` and `|xy + z| ≤ M` is not enough, a spurious overflow in the C++:
+with `p = 4`, `M = 30`, `x = −24`, `y = −9/8`, `z = −30`, `xy = 27` rounds (a tie) to
+`u1 = 28`, so `z + u2 = −31`, a tie between `−30` and `−32` that RNE overflows to `−∞`,
+although `xy + z = −3`.
