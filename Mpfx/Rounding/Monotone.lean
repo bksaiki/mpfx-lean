@@ -86,4 +86,16 @@ theorem RoundsFinite.mono {F : FiniteFormat} {rm : RoundingMode} (h : ¬ F.IsUnd
     rw [abs_of_nonneg (by linarith), abs_of_nonpos (by linarith)] at h₂
     linarith
 
+/-- **No overflow within a bound value**: if `|x| ≤ w` for some `w ∈ F`, no rounding of `x`
+overflows, since rounding keeps `x` between `−w` and `w`. -/
+theorem not_overflows_of_abs_le {F : FiniteFormat} {rm : RoundingMode} (h : ¬ F.IsUndefined rm)
+    {w : Dyadic} (hw : w ∈ F) {x : ℝ} (hx : |x| ≤ w) : ¬ Overflows F rm x := by
+  rintro ⟨y, hy, hnb⟩
+  have hw' := mem_unbounded_of_mem hw
+  have hup := RoundsFinite.mono h (abs_le.mp hx).2 hy (RoundsFinite.self rm hw')
+  have hdn := RoundsFinite.mono h (by rw [Dyadic.coe_real_neg]; exact (abs_le.mp hx).1)
+    (RoundsFinite.self rm (F.unbounded.neg_mem hw')) hy
+  rw [Dyadic.coe_real_neg] at hdn
+  exact hnb (boundOK_of_abs_le ((abs_le.mpr ⟨hdn, hup⟩).trans (le_abs_self _)) hw.2.2)
+
 end Mpfx

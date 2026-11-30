@@ -10,3 +10,7 @@
 # Editor & OS temporary files
 .DS_Store
 .lake/
+
+# Miscellaneous
+*.pdf
+*.tar.gz

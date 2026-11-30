@@ -133,9 +133,9 @@ is what exact-arithmetic (EFT) work needs:
 
 | Flocq                              | Statement                                             |
 | ---------------------------------- | ----------------------------------------------------- |
-| `sterbenz` (`Sterbenz.v:154`)      | `y/2 ≤ x ≤ 2y → x - y ∈ F`                            |
+| `sterbenz` (`Sterbenz.v:154`)      | `y/2 ≤ x ≤ 2y → x - y ∈ F` — **done** (`sub_mem_of_le_two_mul`) |
 | `generic_format_plus`              | sum of two F-values with bounded exponents is in F     |
-| `plus_error` (`Plus_error.v:119`)  | the rounding error of `+` is itself representable      |
+| `plus_error` (`Plus_error.v:119`)  | the rounding error of `+` is itself representable — **done** (`RoundsFinite.add_sub_mem`) |
 | `mult_error_FLX` / `_FLT`          | same for `×`                                          |
 | `div_error_FLX`, `sqrt_error_FLX_N`| same for `/`, `√`                                     |
 | `format_REM` (`Div_sqrt_error.v`)  | the IEEE remainder is exact                            |
