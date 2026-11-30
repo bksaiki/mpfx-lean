@@ -236,8 +236,10 @@ not by the `equiv_*` statements.
 | Special | `equiv_special` | `Fpy/Rewrite/Lower.lean` |
 | Overflow, with a threshold per sign | `equiv_overflow`; thresholds by monotonicity, `overflows_iff_of_threshold` | `Fpy/Rewrite/Lower.lean` |
 | Overflow threshold for MX E4M3 (`464`) | `FpyTest.e4m3_overflows_iff` | `FpyTest/Rewrite/Lower.lean` |
-| FloatToFixed | `equiv_floatToFixed`, from `rndUnbounded_eq_fixed` | `Fpy/Rewrite/Lower.lean` |
-| Rescale | `equiv_rescale`, from `rndUnbounded_scale` | `Fpy/Rewrite/Lower.lean` |
+| Underflow (beyond the draft): fixed point below the smallest normal, no `exp` above | `equiv_underflow`, from `rndUnbounded_congr` | `Fpy/Rewrite/Lower.lean` |
+| FloatToFixed; with `exp = −∞`, no `max` (beyond the draft) | `equiv_floatToFixed`, `equiv_floatToFixed_expBot`, from `rndUnbounded_eq_fixed` | `Fpy/Rewrite/Lower.lean` |
+| Rescale, generalized to Scale (any format, any `k`) | `equiv_scale`, from `rndUnbounded_scale` | `Fpy/Rewrite/Lower.lean` |
+| ModeToRTN, ModeToRTZ (beyond the draft): any mode from floor or trunc | `equiv_modeToRTN`, `equiv_modeToRTZ`, from `rndInt_up`, `rndInt_away` | `Fpy/Rewrite/Mode.lean` |
 
 ### Differences from the draft
 
@@ -307,6 +309,7 @@ standard axioms.
 | `Fpy/Rewrite/Basic.lean` | `Equiv`, `Rw`, congruence, the whole-program theorem. |
 | `Fpy/Rewrite/Separate.lean` | §5.1 rewrites and their FPy instances. |
 | `Fpy/Rewrite/Lower.lean` | §5.2 rewrites and their rounding identities. |
+| `Fpy/Rewrite/Mode.lean` | ModeToRTN, ModeToRTZ: a fixed-point rounding from floor or trunc and an exact test. |
 | `FpyTest/` | `lake build FpyTest` examples: a toy signature, Table 1 checks, Elim on expressions, Split instances, the E4M3 threshold, Table 2 checks, a run of `sum`. |
 
 Formalization design notes are in [`docs/DESIGN.md`](docs/DESIGN.md); status and

@@ -18,6 +18,7 @@ import Fpy.FormatInference.Sum
 import Fpy.Ops
 import Fpy.Rewrite.Basic
 import Fpy.Rewrite.Lower
+import Fpy.Rewrite.Mode
 import Fpy.Rewrite.Separate
 import Fpy.Semantics
 import Fpy.Sum

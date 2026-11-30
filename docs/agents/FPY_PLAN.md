@@ -85,7 +85,7 @@ Found by the mechanization and adopted by the draft:
 The claim is each rewrite on its own. Not mechanized:
 
 - **Composition of rewrites**, e.g. Fig. 9's derivation. Two obstacles:
-  - Rescale after FloatToFixed has a site whose context is known only at run
+  - Scale after FloatToFixed has a site whose context is known only at run
     time, and `Rw` needs it statically;
   - finite `t` after Special would need `refine` to narrow on Special's
     tests; §4.2 lists no `isnan`.
@@ -101,6 +101,20 @@ The claim is each rewrite on its own. Not mechanized:
 
 ## Provisional decisions
 
+- **Scale replaces Rescale** (beyond the draft, by the owner's choice):
+  `equiv_scale` rounds `2⁻ᵏt` under `C` scaled by `2⁻ᵏ` for any format and
+  integer `k`; the draft's Rescale is the case `C = Fixed(k, rm)`. Reopen if the
+  draft keeps Rescale as printed.
+- **ModeToRTN and ModeToRTZ** (beyond the draft, by the owner's choice): a
+  rounding into `𝒜(∞, n, ∞)` under any mode is a rounding toward `−∞` (resp.
+  zero) and an exact test choosing between the two neighbours; the parity modes
+  also round at `2ⁿ⁺¹`. `equiv_modeToRTN`, `equiv_modeToRTZ`.
+- **Underflow** (beyond the draft, by the owner's choice): the dual of Overflow;
+  below `2^(exp+p−1)` round into `𝒜(∞, exp, b)`, otherwise into `𝒜(p, −∞, b)`.
+  `equiv_underflow`.
+- **FloatToFixed with `exp = −∞`** (beyond the draft, by the owner's choice):
+  `n = logb(t) + (1 − p)` with no `max`, `equiv_floatToFixed_expBot`. The draft's
+  `equiv_floatToFixed` is kept as stated.
 - **Same Lake package**, as a second `lean_lib`. Reopen if FPy needs its own
   Mathlib or toolchain, or should be published apart from Mpfx.
 - **Separate `FpyTest` library**, with the CI step `lake build FpyTest`.
