@@ -109,6 +109,16 @@ def isInf : Num → Bool
   | .special (.inf _) => true
   | _ => false
 
+@[simp] theorem lt_finite (a b : ℝ) : Num.lt (.finite a) (.finite b) = decide (a < b) := rfl
+
+@[simp] theorem eq_finite (a b : ℝ) : Num.eq (.finite a) (.finite b) = decide (a = b) := rfl
+
+@[simp] theorem le_finite (a b : ℝ) : Num.le (.finite a) (.finite b) = decide (a ≤ b) := by
+  simp [Num.le, le_iff_lt_or_eq]
+
+@[simp] theorem sub_finite (a b : ℝ) : Num.sub (.finite a) (.finite b) = .finite (a - b) := by
+  simp [Num.sub, Num.neg, Num.add, sub_eq_add_neg]
+
 end Num
 
 /-! ## Case lemmas -/

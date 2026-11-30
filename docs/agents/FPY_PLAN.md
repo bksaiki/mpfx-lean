@@ -115,7 +115,6 @@ The claim is each rewrite on its own. Not mechanized:
 - **FloatToFixed with `exp = −∞`** (beyond the draft, by the owner's choice):
   `n = logb(t) + (1 − p)` with no `max`, `equiv_floatToFixed_expBot`. The draft's
   `equiv_floatToFixed` is kept as stated.
-
 - **Same Lake package**, as a second `lean_lib`. Reopen if FPy needs its own
   Mathlib or toolchain, or should be published apart from Mpfx.
 - **Separate `FpyTest` library**, with the CI step `lake build FpyTest`.

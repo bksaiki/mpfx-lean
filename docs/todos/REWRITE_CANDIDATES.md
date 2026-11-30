@@ -1,9 +1,9 @@
 # Candidate rewrites beyond Fig. 11
 
 Exploration, not a plan. Each candidate below is a general identity in the
-style of §5. None is in the draft, so none is mechanized except Scale, which
-replaces Rescale (`equiv_scale`), and ModeLower, as ModeToRTN and ModeToRTZ (see FPY_PLAN's
-"mechanize only what the draft states"). The rounding identities were checked
+style of §5. None is in the draft. Mechanized by the owner's choice (FPY_PLAN's
+provisional decisions): Underflow, Scale (replacing Rescale), ModeLower (as ModeToRTN
+and ModeToRTZ), and FloatToFixed with `exp = −∞`. The rounding identities were checked
 with a random exact-rational test (20k cases over all seven modes), not proved.
 Where a side condition is marked *necessary*, dropping it gave counterexamples.
 

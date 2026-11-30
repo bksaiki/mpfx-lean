@@ -302,10 +302,10 @@ theorem IsFixed.round {c : RoundCtx} {n : ℤ} {rm : RoundingMode} (h : c.IsFixe
 /-- FloatToFixed on contexts: `c'` rounds into the fixed-point format at `y`'s
 canonical exponent in `c`'s format, with `c`'s mode. -/
 theorem round_fixed {c c' : RoundCtx} (hp1 : c.F.p ≠ ((1 : ℕ) : Prec)) (hb : c.F.b = ⊤)
-    (hp' : c'.F.p = ⊤) (hb' : c'.F.b = ⊤) (hrm : c'.rm = c.rm) {y : ℝ}
-    (he : c'.F.exp = ((c.F.canonicalExp y : ℤ) : QExp)) :
+    {y : ℝ} (hc' : c'.IsFixed (c.F.canonicalExp y) c.rm) :
     c'.round (.finite y) = c.round (.finite y) := by
   obtain ⟨F', S', O', rm', h'⟩ := c'
+  obtain ⟨hp', he, hb', hrm⟩ := hc'
   simp only at hp' hb' hrm he
   subst hrm
   rw [round_finite, round_finite]
@@ -573,12 +573,8 @@ theorem equiv_underflow {C Cs Cn : Val} {c cs cn : RoundCtx} {es en : Expr (fpy 
       have : cn.round u = c.round u := by
         rcases u with y | s
         · refine hcn.round hp1' (by rw [hnp]; exact_mod_cast hp1) ?_
-          have hy : 2 ^ (e + p - 1) ≤ |y| := by
-            rw [le_abs']
-            simp only [Num.lt, Bool.and_eq_false_iff, decide_eq_false_iff_not, not_lt] at hb
-            rcases hb with hb | hb
-            · exact .inl (by linarith)
-            · exact .inr hb
+          have hy : 2 ^ (e + p - 1) ≤ |y| := not_lt.mp fun h => by
+            simp [(abs_lt.mp h).1, (abs_lt.mp h).2] at hb
           rw [canonicalExp_of_le hp he hy,
             canonicalExp_expBot hnp hne (abs_pos.mp ((zpow_pos two_pos _).trans_le hy))]
         · simp only [RoundCtx.round_special, hnS]
@@ -587,7 +583,7 @@ theorem equiv_underflow {C Cs Cn : Val} {c cs cn : RoundCtx} {es en : Expr (fpy 
     · rw [hb] at hg
       refine .iteTrue hg ?_
       rcases u with y | (⟨_ | _⟩ | _)
-      · simp only [Num.lt, Bool.and_eq_true, decide_eq_true_eq] at hb
+      · simp only [Num.lt_finite, Bool.and_eq_true, decide_eq_true_eq] at hb
         have hy : |y| < 2 ^ (e + p - 1) := abs_lt.mpr hb
         rw [← hcs.round hp1' (p_ne_one_of_top hsp)
           (by rw [canonicalExp_pTop hsp hse, canonicalExp_of_lt hp he hy])]
@@ -654,7 +650,7 @@ theorem equiv_floatToFixed_of {C : Val} {c : RoundCtx} {cf ep : Expr (fpy decode
       simp [Store.update, Ne.symm hnt, ht]
     refine ⟨_, .seqNormal (.withCtx .real trivial (.assign hev))
       (.withCtx ((hden C').mpr rfl) (Val.isCtx_of_rnd hC') (exec_round hC' ht₁)), ?_⟩
-    rw [RoundCtx.round_fixed hp1 hb hc'.p hc'.b hc'.rm hc'.exp]
+    rw [RoundCtx.round_fixed hp1 hb hc']
     exact Store.Agree.update_fresh _ _ _
   · obtain ⟨_, h₁⟩ := hs.seq_left
     obtain ⟨_, _, he⟩ := h₁.withCtx_assign
