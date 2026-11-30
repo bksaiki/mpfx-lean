@@ -612,42 +612,47 @@ theorem num_canonicalExp_expBot {F : FiniteFormat} {p : ℕ} (hp : F.p = p) (hex
   change (.finite ((Int.log 2 |y| : ℝ) + (1 - p)) : Num) = _
   push_cast; ring_nf
 
-/-- `max(logb(y) + (1 − p), exp)` is `y`'s canonical exponent. -/
-theorem num_canonicalExp {F : FiniteFormat} {p : ℕ} (hp : F.p = p) {y : ℝ} (hy : y ≠ 0) :
+/-- `max(logb(y) + (1 − p), exp)` is `y`'s canonical exponent, also at `y = 0` when `exp`
+is finite. -/
+theorem num_canonicalExp {F : FiniteFormat} {p : ℕ} (hp : F.p = p) {y : ℝ}
+    (hy : y ≠ 0 ∨ F.exp ≠ ⊥) :
     Num.max (Num.add (Num.logb (.finite y)) (.finite (1 - p))) (qexpNum F.exp) =
       .finite (F.canonicalExp y : ℝ) := by
   cases hexp : F.exp using QExp.recBotCoe with
-  | bot => rw [num_canonicalExp_expBot hp hexp hy]; rfl
+  | bot => rw [num_canonicalExp_expBot hp hexp (hy.resolve_right (not_not.mpr hexp))]; rfl
   | coe e =>
+    rcases eq_or_ne y 0 with rfl | hy
+    · rw [canonicalExp_zero F hexp, show Num.logb (.finite 0) = .special (.inf true) by
+        simp [Num.logb]]
+      rfl
     rw [show Num.logb (.finite y) = .finite (Int.log 2 |y| : ℝ) by simp [Num.logb, hy],
       canonicalExp_expFinite hp hexp hy]
     change (.finite (max ((Int.log 2 |y| : ℝ) + (1 - p)) (e : ℝ)) : Num) = _
     push_cast; ring_nf
 
-/-- FloatToFixed with the position computed by `ep`, which evaluates to finite nonzero
-`t`'s canonical exponent in `C`'s format. -/
+/-- FloatToFixed with the position computed by `ep`: `t` is finite and `ep` evaluates to
+its canonical exponent in `C`'s format. -/
 theorem equiv_floatToFixed_of {C : Val} {c : RoundCtx} {cf ep : Expr (fpy decode)}
     {x t n : Var} (hC : C.rnd (fpy decode) = some c.round) (hp1 : c.F.p ≠ ((1 : ℕ) : Prec))
     (hb : c.F.b = ⊤) (hnt : n ≠ t)
     (hcf : ∀ σ (k : ℤ), σ n = some (.num (.finite k)) → ∃ (C' : Val) (c' : RoundCtx),
       DenotesAt Φ σ cf C' ∧ C'.rnd (fpy decode) = some c'.round ∧ c'.IsFixed k c.rm)
-    (hep : ∀ σ y, σ t = some (.num (.finite y)) → y ≠ 0 →
+    (hep : ∀ σ, Γ.Holds σ → ∀ u, σ t = some (.num u) → ∃ y, u = .finite y ∧
       Eval Φ σ .real ep (.num (.finite (c.F.canonicalExp y : ℝ))))
-    (hept : ∀ σ C' v, Eval Φ σ C' ep v → ∃ u, σ t = some (.num u))
-    (hfin : ∀ σ, Γ.Holds σ → ∀ u, σ t = some (.num u) → ∃ y, u = .finite y ∧ y ≠ 0) :
+    (hept : ∀ σ C' v, Eval Φ σ C' ep v → ∃ u, σ t = some (.num u)) :
     Equiv Φ {n} Γ (some C) (.assign x (.arithOp .round [.var t]))
       (.seq (.withCtx .real (.assign n ep))
         (.withCtx cf (.assign x (.arithOp .round [.var t])))) := by
   refine Equiv.of_fwd (fun σ C₀ o hΓ hκ hs => ?_) (fun σ C₀ o' _ hκ hs => ?_) <;>
     obtain rfl := hκ C rfl
   · obtain ⟨u, ht, rfl⟩ := exec_round_inv hC hs
-    obtain ⟨y, rfl, hy⟩ := hfin σ hΓ u ht
+    obtain ⟨y, rfl, hev⟩ := hep σ hΓ u ht
     set k := c.F.canonicalExp y
     obtain ⟨C', c', hden, hC', hc'⟩ :=
       hcf (σ.update n (.num (.finite (k : ℝ)))) k (by simp [Store.update])
     have ht₁ : (σ.update n (.num (.finite (k : ℝ)))) t = some (.num (.finite y)) := by
       simp [Store.update, Ne.symm hnt, ht]
-    refine ⟨_, .seqNormal (.withCtx .real trivial (.assign (hep σ y ht hy)))
+    refine ⟨_, .seqNormal (.withCtx .real trivial (.assign hev))
       (.withCtx ((hden C').mpr rfl) (Val.isCtx_of_rnd hC') (exec_round hC' ht₁)), ?_⟩
     rw [RoundCtx.round_fixed hp1 hb hc'.p hc'.b hc'.rm hc'.exp]
     exact Store.Agree.update_fresh _ _ _
@@ -658,33 +663,35 @@ theorem equiv_floatToFixed_of {C : Val} {c : RoundCtx} {cf ep : Expr (fpy decode
 
 /-- **FloatToFixed**: `[C] x = round(t) ⇝ with R in n = max(logb(t) + (1 − p), exp);
 with C' in x = round(t)`, where `C` rounds into `𝒜(p, exp, ∞)` with `p ≠ 1` and `C'`, built
-from `n`, rounds into `𝒜(∞, n, ∞)` with `C`'s mode, for finite nonzero `t`. -/
+from `n`, rounds into `𝒜(∞, n, ∞)` with `C`'s mode, for finite `t`, nonzero if `exp = ⊥`. -/
 theorem equiv_floatToFixed {C : Val} {c : RoundCtx} {cf : Expr (fpy decode)} {x t n : Var}
     {p : ℕ} (hC : C.rnd (fpy decode) = some c.round) (hp : c.F.p = p) (hp1 : p ≠ 1)
     (hb : c.F.b = ⊤) (hnt : n ≠ t)
     (hcf : ∀ σ (k : ℤ), σ n = some (.num (.finite k)) → ∃ (C' : Val) (c' : RoundCtx),
       DenotesAt Φ σ cf C' ∧ C'.rnd (fpy decode) = some c'.round ∧ c'.IsFixed k c.rm)
-    (hfin : ∀ σ, Γ.Holds σ → ∀ u, σ t = some (.num u) → ∃ y, u = .finite y ∧ y ≠ 0) :
+    (hfin : ∀ σ, Γ.Holds σ → ∀ u, σ t = some (.num u) →
+      ∃ y, u = .finite y ∧ (y ≠ 0 ∨ c.F.exp ≠ ⊥)) :
     Equiv Φ {n} Γ (some C) (.assign x (.arithOp .round [.var t]))
       (.seq (.withCtx .real (.assign n (.arithOp .max
           [.arithOp .add [.arithOp .logb [.var t], .num (.finite (1 - p))],
             .num (qexpNum c.F.exp)])))
         (.withCtx cf (.assign x (.arithOp .round [.var t])))) :=
   equiv_floatToFixed_of hC (by rw [hp]; exact_mod_cast hp1) hb hnt hcf
-    (fun σ y ht hy => by
+    (fun σ hΓ u ht => (hfin σ hΓ u ht).imp fun y ⟨hu, hy⟩ => ⟨hu, by
+      subst hu
       rw [← num_canonicalExp hp hy]
       exact .arith (ns := [_, _]) (r := id) (.cons (.arith (ns := [_, _]) (r := id)
         (.cons (.arith (ns := [_]) (r := id) (.cons (.var ht) .nil) rfl rfl) (.cons .num .nil))
-          rfl rfl) (.cons .num .nil)) rfl rfl)
-    (fun σ C' v he => by
+          rfl rfl) (.cons .num .nil)) rfl rfl⟩)
+    fun σ C' v he => by
       obtain ⟨_, he⟩ := he.num_of_arith (List.mem_cons_self ..)
       obtain ⟨_, he⟩ := he.num_of_arith (List.mem_cons_self ..)
       obtain ⟨u, hu⟩ := he.num_of_arith (List.mem_singleton_self _)
-      exact ⟨u, eval_var_inv hu⟩) hfin
+      exact ⟨u, eval_var_inv hu⟩
 
 /-- **FloatToFixed** with no minimum exponent: `[C] x = round(t) ⇝
 with R in n = logb(t) + (1 − p); with C' in x = round(t)`, where `C` rounds into
-`𝒜(p, −∞, ∞)` with `p ≠ 1`; otherwise as `equiv_floatToFixed`. -/
+`𝒜(p, −∞, ∞)` with `p ≠ 1`, for finite nonzero `t`; otherwise as `equiv_floatToFixed`. -/
 theorem equiv_floatToFixed_expBot {C : Val} {c : RoundCtx} {cf : Expr (fpy decode)}
     {x t n : Var} {p : ℕ} (hC : C.rnd (fpy decode) = some c.round) (hp : c.F.p = p)
     (hp1 : p ≠ 1) (hexp : c.F.exp = ⊥) (hb : c.F.b = ⊤) (hnt : n ≠ t)
@@ -696,15 +703,16 @@ theorem equiv_floatToFixed_expBot {C : Val} {c : RoundCtx} {cf : Expr (fpy decod
           (.arithOp .add [.arithOp .logb [.var t], .num (.finite (1 - p))])))
         (.withCtx cf (.assign x (.arithOp .round [.var t])))) :=
   equiv_floatToFixed_of hC (by rw [hp]; exact_mod_cast hp1) hb hnt hcf
-    (fun σ y ht hy => by
+    (fun σ hΓ u ht => (hfin σ hΓ u ht).imp fun y ⟨hu, hy⟩ => ⟨hu, by
+      subst hu
       rw [← num_canonicalExp_expBot hp hexp hy]
       exact .arith (ns := [_, _]) (r := id)
         (.cons (.arith (ns := [_]) (r := id) (.cons (.var ht) .nil) rfl rfl) (.cons .num .nil))
-          rfl rfl)
-    (fun σ C' v he => by
+          rfl rfl⟩)
+    fun σ C' v he => by
       obtain ⟨_, he⟩ := he.num_of_arith (List.mem_cons_self ..)
       obtain ⟨u, hu⟩ := he.num_of_arith (List.mem_singleton_self _)
-      exact ⟨u, eval_var_inv hu⟩) hfin
+      exact ⟨u, eval_var_inv hu⟩
 
 /-- **Scale**: `[C] x = round(t) ⇝ with R in u = 2⁻ᵏ × t; with C₀ in m = round(u);
 with R in x = 2ᵏ × m`, where `C₀` is `C` scaled by `2⁻ᵏ` (`RoundCtx.Scaled`). Rescale
