@@ -9,7 +9,9 @@ When a rounded operation is exact (Flocq `Prop/`):
 * `sub_mem_of_le_two_mul`: Sterbenz's lemma, `y/2 ≤ x ≤ 2y` makes `x − y` exact;
 * `RoundsFinite.sub_mem_of_add`: Fast2Sum's middle step `s − x` is exact when
   `|y| ≤ |x|`;
-* `RoundsFinite.add_sub_mem`: the error of a nearest sum is a value of `F`.
+* `RoundsFinite.add_sub_mem`: the error of a nearest sum is a value of `F`;
+* `RoundsFinite.sign_eq`: rounding keeps the sign of a multiple of the minimum
+  quantum.
 
 All rest on `mem_unbounded_of_abs_le`: a multiple of `w`'s step no larger than `w`
 is a value of `F`.
@@ -187,5 +189,49 @@ theorem RoundsFinite.add_sub_mem {F : FiniteFormat} {tb : TieBreak} {x y s : Dya
   · exact add_sub_mem_of_le hx hy h hs
   · rw [add_comm x y]
     exact add_sub_mem_of_le hy hx h (by rwa [add_comm])
+
+/-- A positive multiple of the minimum quantum rounds down to a positive value. -/
+private theorem rndDown_pos {F : FiniteFormat} {z : Dyadic} (hz : 0 < (z : ℝ))
+    (hq : Dyadic.quantumAtLeast F.exp z) : 0 < (rndDown F z : ℝ) := by
+  cases hexp : F.exp using QExp.recBotCoe with
+  | bot =>
+    obtain ⟨p, hp⟩ : ∃ p : ℕ, F.p = p := by
+      cases hp : F.p using ENat.recTopCoe with
+      | top => exact (F.finite.elim (· hp) (· hexp)).elim
+      | coe p => exact ⟨p, rfl⟩
+    have := F.p_pos hp
+    refine rndDown_pos_of_isAboveQuantum F hz ?_
+    change F.canonicalExp z ≤ Int.log 2 |(z : ℝ)|
+    rw [canonicalExp_expBot hp hexp hz.ne']
+    omega
+  | coe e =>
+    rw [hexp] at hq
+    obtain ⟨m, hm⟩ := (Dyadic.quantumAtLeast_coe_real e z).mp hq
+    have h2 : (0 : ℝ) < 2 ^ e := zpow_pos two_pos e
+    have hm0 : (0 : ℤ) < m := by exact_mod_cast pos_of_mul_pos_left (hm ▸ hz) h2.le
+    have hm1 : (1 : ℝ) ≤ m := by exact_mod_cast hm0
+    have hle := rndDown_max F z (F.zpow_mem_unbounded (j := e) (by rw [hexp]))
+      (by rw [Dyadic.coe_ofIntZpow, hm]; push_cast; nlinarith)
+    rw [Dyadic.coe_ofIntZpow] at hle
+    push_cast at hle
+    linarith
+
+/-- **Rounding keeps the sign of a multiple of the minimum quantum**: such a value is `0`
+or at least the smallest positive value in magnitude. -/
+theorem RoundsFinite.sign_eq {F : FiniteFormat} {rm : RoundingMode} {z e : Dyadic}
+    (h : RoundsFinite F.unbounded rm z e) (hq : Dyadic.quantumAtLeast F.exp z) :
+    SignType.sign (e : ℝ) = SignType.sign (z : ℝ) := by
+  have hde : (rndDown F z : ℝ) ≤ e ∧ (e : ℝ) ≤ rndUp F z := by
+    rcases h.isFaithfulRound.eq_or_eq (rndDown_spec F z) (rndUp_spec F z) with rfl | rfl
+    · exact ⟨le_rfl, (rndDown_le F z).trans (le_rndUp F z)⟩
+    · exact ⟨(rndDown_le F z).trans (le_rndUp F z), le_rfl⟩
+  rcases lt_trichotomy (z : ℝ) 0 with hz | hz | hz
+  · have := rndDown_pos (z := -z) (by rw [Dyadic.coe_real_neg]; linarith)
+      (Dyadic.quantumAtLeast_neg hq)
+    rw [Dyadic.coe_real_neg, rndDown_neg_real] at this
+    rw [sign_neg hz, sign_neg (by linarith)]
+  · have h0 : RoundsFinite F.unbounded rm 0 e := hz ▸ h
+    rw [hz, RoundsFinite.eq_zero_of_zero h0, Dyadic.coe_real_zero]
+  · rw [sign_pos hz, sign_pos ((rndDown_pos hz hq).trans_le hde.1)]
 
 end Mpfx

@@ -3,17 +3,21 @@ import Mpfx.Rounding.Error
 import Mpfx.Rounding.Neighbor
 
 /-!
-# Round-to-odd addition by an error-free transformation
+# Round-to-odd arithmetic by error-free transformations
 
-A model of `add` in mpfx's `engine_eft.hpp`. The hardware rounds to nearest into an
+A model of `add`, `sub` and `mul` in mpfx's `engine_eft.hpp`. The hardware rounds to nearest into an
 IEEE-like format, overflowing through its overflow map (`±∞` for IEEE). `two_sum`
 computes the rounded sum `s` and its exact error `t`, and `round_finalize` turns
 them into the round-to-odd sum: `s` if it is exact or odd, otherwise its neighbour
 toward `s + t`. The C++ finds that neighbour by bit manipulation; here it is `nextUp`
 or `nextDown`.
 
-`add_eq` proves the result is the round-to-odd sum for `x ∈ F₁` and `y ∈ F₂` whose
-inferred sum format `F₁ ⊕ F₂` stays within the hardware's bound.
+`mul` computes the product's error with an FMA (`two_prod`). The error only needs the
+right sign, so the condition is that the exact product lies on the hardware's
+minimum quantum, where rounding cannot flush a nonzero error to `0`.
+
+Each theorem takes `x ∈ F₁` and `y ∈ F₂` and asks that the inferred result format
+(`F₁ ⊕ F₂` or `F₁ ⊗ F₂`) stays within the hardware's bound.
 -/
 
 namespace Mpfx.Eft
@@ -71,6 +75,25 @@ noncomputable def add (c : Hardware) (x y : WithSpecial Dyadic) : WithSpecial Dy
   match x, y with
   | .finite x, .finite y => roundFinalize c.F (twoSum c x y).1 (twoSum c x y).2
   | x, y => c.round (x + y)
+
+/-- `sub`: `two_sum(x, −y)`. -/
+noncomputable def sub (c : Hardware) (x y : WithSpecial Dyadic) : WithSpecial Dyadic :=
+  match x, y with
+  | .finite x, .finite y => roundFinalize c.F (twoSum c x (-y)).1 (twoSum c x (-y)).2
+  | x, y => c.round (x + -y)
+
+/-- `two_prod`: `p = x × y` and `e = fma(x, y, −p)`, each rounded once by the hardware. -/
+noncomputable def twoProd (c : Hardware) (x y : WithSpecial Dyadic) :
+    WithSpecial Dyadic × WithSpecial Dyadic :=
+  let p := c.round (x * y)
+  (p, c.round (x * y + -p))
+
+/-- `mul`: special values by the hardware, finite ones by `two_prod` and
+`round_finalize`. -/
+noncomputable def mul (c : Hardware) (x y : WithSpecial Dyadic) : WithSpecial Dyadic :=
+  match x, y with
+  | .finite _, .finite _ => roundFinalize c.F (twoProd c x y).1 (twoProd c x y).2
+  | x, y => c.round (x * y)
 
 /-! ## `round_finalize` -/
 
@@ -191,19 +214,67 @@ theorem add_eq {c : Hardware} {tb : TieBreak} (hrm : c.rm = .nearest tb)
     (hF : (Format.opAdd F₁ F₂).b ≤ c.F.b) {x y : Dyadic} (hx : x ∈ c.F) (hy : y ∈ c.F)
     (hx₁ : x ∈ F₁) (hy₂ : y ∈ F₂) :
     add c (.finite x) (.finite y) = .finite (rndUnbounded c.F .toOdd ((x : ℝ) + y) hodd) := by
-  refine add_eq_of_not_overflows hrm hodd hx hy ?_
   have hsum : x + y ∈ Format.opAdd F₁ F₂ := Format.add_subset_finite F₁ F₂ ⟨x, hx₁, y, hy₂, rfl⟩
-  have hbd : Format.boundOK c.F.b (x + y) := Format.boundOK_mono hF hsum.2.2
-  cases hb : c.F.b using Bound.recTopCoe with
-  | top => rintro ⟨z, -, hz⟩; exact hz (by rw [hb]; trivial)
-  | coe bv =>
-    rw [hb] at hbd
-    have hmem : bv.val ∈ c.F := mem_of_mem_unbounded_of_boundOK (hrep bv hb) (by
-      rw [hb]
-      change |((bv.val : Dyadic) : ℚ)| ≤ ((bv.val : Dyadic) : ℚ)
-      rw [abs_of_nonneg bv.2])
-    refine not_overflows_of_abs_le c.defined hmem ?_
-    have := abs_coe_real_le_of_boundOK hbd
-    rwa [Dyadic.coe_real_add] at this
+  exact add_eq_of_not_overflows hrm hodd hx hy (not_overflows_of_boundOK c.defined hrep
+    (Format.boundOK_mono hF hsum.2.2) (by rw [Dyadic.coe_real_add]))
+
+/-- **`sub` rounds to odd**, under the conditions of `add_eq`. -/
+theorem sub_eq {c : Hardware} {tb : TieBreak} (hrm : c.rm = .nearest tb)
+    (hodd : ¬ c.F.IsUndefined .toOdd) (hrep : Format.BoundRep c.F.toFormat) {F₁ F₂ : Format}
+    (hF : (Format.opAdd F₁ F₂).b ≤ c.F.b) {x y : Dyadic} (hx : x ∈ c.F) (hy : y ∈ c.F)
+    (hx₁ : x ∈ F₁) (hy₂ : y ∈ F₂) :
+    sub c (.finite x) (.finite y) = .finite (rndUnbounded c.F .toOdd ((x : ℝ) - y) hodd) := by
+  have := add_eq hrm hodd hrep hF hx (c.F.neg_mem hy) hx₁ (Format.neg_mem hy₂)
+  rwa [Dyadic.coe_real_neg, ← sub_eq_add_neg] at this
+
+/-! ## `mul` -/
+
+/-- `mul` rounds to odd when `x × y` is within the hardware's representable bound and a
+multiple of its minimum quantum. -/
+theorem mul_eq_of_boundOK {c : Hardware} {tb : TieBreak} (hrm : c.rm = .nearest tb)
+    (hodd : ¬ c.F.IsUndefined .toOdd) (hrep : Format.BoundRep c.F.toFormat) {x y : Dyadic}
+    (hb : Format.boundOK c.F.b (x * y)) (hq : Dyadic.quantumAtLeast c.F.exp (x * y)) :
+    mul c (.finite x) (.finite y) = .finite (rndUnbounded c.F .toOdd ((x : ℝ) * y) hodd) := by
+  have hrn : ¬ c.F.IsUndefined (.nearest tb) := hrm ▸ c.defined
+  have hov : ∀ {u : ℝ}, |u| ≤ |((x * y : Dyadic) : ℝ)| → ¬ Overflows c.F c.rm u :=
+    not_overflows_of_boundOK c.defined hrep hb
+  set p := rndUnbounded c.F c.rm ((x * y : Dyadic) : ℝ) c.defined
+  have hs : RoundsFinite c.F.unbounded c.rm ((x * y : Dyadic) : ℝ) p :=
+    rndUnbounded_satisfies _ _ _ _
+  have hprod : c.round (.finite x * .finite y) = .finite p := by
+    rw [show (.finite x * .finite y : WithSpecial Dyadic) = .finite (x * y) from rfl,
+      Hardware.round_finite, if_pos]
+    by_contra hnb
+    exact hov le_rfl ⟨p, hs, hnb⟩
+  clear_value p
+  rw [hrm] at hs
+  -- The error `xy − p` is on the minimum quantum, so its rounding keeps its sign.
+  set e := rndUnbounded c.F c.rm ((x * y - p : Dyadic) : ℝ) c.defined
+  have he : RoundsFinite c.F.unbounded c.rm ((x * y - p : Dyadic) : ℝ) e :=
+    rndUnbounded_satisfies _ _ _ _
+  have herr : c.round (.finite x * .finite y + -.finite p) = .finite e := by
+    rw [show (.finite x * .finite y + -.finite p : WithSpecial Dyadic) = .finite (x * y - p) by
+        rw [sub_eq_add_neg]; rfl,
+      Hardware.round_finite, if_pos]
+    by_contra hnb
+    refine hov ?_ ⟨e, he, hnb⟩
+    have := hs.abs_sub_le c.F.unbounded.zero_mem
+    rwa [Dyadic.coe_real_zero, sub_zero, ← Dyadic.coe_real_sub] at this
+  have hsign := he.sign_eq (Dyadic.quantumAtLeast_sub hq hs.1.2.1)
+  simp only [mul, twoProd]
+  rw [hprod, herr, ← Dyadic.coe_real_mul]
+  exact roundFinalize_eq hodd hs.isFaithfulRound (by rwa [← Dyadic.coe_real_sub])
+
+/-- **`mul` rounds to odd**: for `x ∈ F₁` and `y ∈ F₂` whose inferred product format
+`F₁ ⊗ F₂` stays within the hardware's bound and has an exponent at least the hardware's
+minimum, `mul` returns the round-to-odd product. -/
+theorem mul_eq {c : Hardware} {tb : TieBreak} (hrm : c.rm = .nearest tb)
+    (hodd : ¬ c.F.IsUndefined .toOdd) (hrep : Format.BoundRep c.F.toFormat) {F₁ F₂ : Format}
+    (hF : (Format.opMul F₁ F₂).b ≤ c.F.b) (hexp : c.F.exp ≤ (Format.opMul F₁ F₂).exp)
+    {x y : Dyadic} (hx₁ : x ∈ F₁) (hy₂ : y ∈ F₂) :
+    mul c (.finite x) (.finite y) = .finite (rndUnbounded c.F .toOdd ((x : ℝ) * y) hodd) := by
+  have hprod : x * y ∈ Format.opMul F₁ F₂ := Format.mul_subset_finite F₁ F₂ ⟨x, hx₁, y, hy₂, rfl⟩
+  exact mul_eq_of_boundOK hrm hodd hrep (Format.boundOK_mono hF hprod.2.2)
+    (Dyadic.quantumAtLeast_anti hexp hprod.2.1)
 
 end Mpfx.Eft

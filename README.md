@@ -165,7 +165,8 @@ IEEE-like format; bit manipulation is replaced by `nextUp`/`nextDown`.
 | --- | --- | --- |
 | `round_finalize`: round to odd from a faithful `h` and the sign of the error | `Eft.roundFinalize_eq` | `Mpfx/Eft.lean` |
 | `fast_two_sum` is error-free for `\|b\| ≤ \|a\|`, without overflow | `Eft.fastTwoSum_eq`; `RoundsFinite.sub_mem_of_add`, `RoundsFinite.add_sub_mem` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Error.lean` |
-| `add` rounds to odd for `x ∈ F₁`, `y ∈ F₂` with `F₁ ⊕ F₂` within the hardware bound | `Eft.add_eq`; `not_overflows_of_abs_le` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Monotone.lean` |
+| `add`, `sub` round to odd for `x ∈ F₁`, `y ∈ F₂` with `F₁ ⊕ F₂` within the hardware bound | `Eft.add_eq`, `Eft.sub_eq`; `not_overflows_of_boundOK` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Monotone.lean` |
+| `mul` (`two_prod` by FMA) rounds to odd for `x ∈ F₁`, `y ∈ F₂` with `F₁ ⊗ F₂` within the hardware bound and its exponent at least the hardware's | `Eft.mul_eq`; `RoundsFinite.sign_eq` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Error.lean` |
 
 Remaining operations and their edge cases are in
 [`docs/agents/EFT_PLAN.md`](docs/agents/EFT_PLAN.md).
@@ -307,7 +308,7 @@ standard axioms.
 | `Mpfx/Rounding/Special.lean` | `maxFinite` and the standard maps: `SpecialMap.exact`/`saturate`/`toNaN`, `OverflowMap.ieee`/`saturate`/`toNaN`. |
 | `Mpfx/Rounding/Ulp.lean` | `ulp`, `rndDown`/`rndUp`/`midp`, nearest rounding around the midpoint. |
 | `Mpfx/Rounding/Neighbor.lean` | `nextUp`/`nextDown`; off the grid, the round-down and round-up are adjacent and alternate in parity. |
-| `Mpfx/Rounding/Error.lean` | Exact operations: Sterbenz, Fast2Sum's middle step, the error of a nearest sum. |
+| `Mpfx/Rounding/Error.lean` | Exact operations: Sterbenz, Fast2Sum's middle step, the error of a nearest sum; rounding keeps the sign of a multiple of the minimum quantum. |
 | `Mpfx/DoubleRounding/Basic.lean` | §5.2 positive rules (finite form), except RTO→RN; `rndExact`. |
 | `Mpfx/DoubleRounding/Nearest.lean` | `roundsRTO_RN_finite`. |
 | `Mpfx/DoubleRounding/Total.lean` | §5.2 positive rules (total form) from one locality theorem, `LocalDoubleRounding`; agreement in bound under plain containment. |
@@ -315,7 +316,7 @@ standard axioms.
 | `Mpfx/DoubleRounding/Counterexample.lean`, `Counterexample/` | §5.2 counterexamples. |
 | `Mpfx/DoubleRounding/NearestMidpoint.lean` | Nearest double rounding below the midpoint (Roux Lemma 16). |
 | `Mpfx/DoubleRounding/{Mul,Add,Sqrt,Div}.lean` | Roux: `×`, `+`/`−`, `√`, `/`. |
-| `Mpfx/Eft.lean` | mpfx's `engine_eft.hpp`: `fast_two_sum`, `two_sum`, `round_finalize`, `add`. |
+| `Mpfx/Eft.lean` | mpfx's `engine_eft.hpp`: `fast_two_sum`, `two_sum`, `two_prod`, `round_finalize`, `add`, `sub`, `mul`. |
 | `MpfxTest/` | `lake test` examples: the maps against IEEE 754 §7.4, IEEE double rounding. |
 | `Fpy/Value.lean`, `Syntax.lean`, `Semantics.lean` | FPy values, syntax, semantics, determinism. |
 | `Fpy/Ops.lean` | FPy's operators on `Num`, `RoundCtx`, the signature `fpy`. |

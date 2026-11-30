@@ -98,4 +98,19 @@ theorem not_overflows_of_abs_le {F : FiniteFormat} {rm : RoundingMode} (h : ¬ F
   rw [Dyadic.coe_real_neg] at hdn
   exact hnb (boundOK_of_abs_le ((abs_le.mpr ⟨hdn, hup⟩).trans (le_abs_self _)) hw.2.2)
 
+/-- **No overflow within a representable bound**: if `F`'s bound is a value of `F` and
+`|x| ≤ |z|` for some `z` within it, no rounding of `x` overflows. -/
+theorem not_overflows_of_boundOK {F : FiniteFormat} {rm : RoundingMode}
+    (h : ¬ F.IsUndefined rm) (hrep : Format.BoundRep F.toFormat) {z : Dyadic}
+    (hz : Format.boundOK F.b z) {x : ℝ} (hx : |x| ≤ |(z : ℝ)|) : ¬ Overflows F rm x := by
+  cases hb : F.b using Bound.recTopCoe with
+  | top => rintro ⟨_, -, hnb⟩; exact hnb (by rw [hb]; trivial)
+  | coe bv =>
+    have hmem : bv.val ∈ F := mem_of_mem_unbounded_of_boundOK (hrep bv hb) (by
+      rw [hb]
+      change |((bv.val : Dyadic) : ℚ)| ≤ ((bv.val : Dyadic) : ℚ)
+      rw [abs_of_nonneg bv.2])
+    rw [hb] at hz
+    exact not_overflows_of_abs_le h hmem (hx.trans (abs_coe_real_le_of_boundOK hz))
+
 end Mpfx

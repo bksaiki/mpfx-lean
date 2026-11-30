@@ -31,12 +31,14 @@ exact-rational simulation over small IEEE-like formats before proving each one.
 
 | Op | Suspected failure | Candidate side condition |
 |---|---|---|
-| mul | the product error is nonzero but below `2^(emin−1)`, so `fma(x, y, −p)` rounds it to 0 | the exact product is a multiple of `2^emin` |
 | div | `fma(q, y, −x)` or the final `/ y` underflows to 0 | lower bounds on `q` and on the remainder's quantum |
 | sqrt | `x − r1²` below `2^(emin−1)` for tiny `x` | `x` above a threshold (about `2^(emin + 2p)`) |
 | fma | intermediate overflow gives `inf − inf = NaN`, and `round_finalize` can return NaN; ErrFma (Boldo–Muller 2011) assumes no underflow | ErrFma's conditions and no intermediate overflow |
 | add3, add4 | unknown whether two (three) distillation passes make `a[0]` faithful | test first |
 | all | `h = ±0` with `l ≠ 0` of the opposite sign: the C++ computes `0 − 1`, a NaN pattern | appears impossible for add/sub/mul/div/sqrt |
 
-Also open: overflow for `add` (the C++ release build saturates to `±maxFinite`;
-debug builds assert), and `sub` (`two_sum(x, −y)`, a corollary of `add_eq`).
+Done: `add`, `sub`, `mul` (`add_eq`, `sub_eq`, `mul_eq`). Also open: overflow (the C++
+release build saturates to `±maxFinite`; debug builds assert).
+
+div and sqrt need a lower bound on magnitudes, which formats `A(p, exp, b)` cannot
+express: decide between an explicit `|x| ≥ …` hypothesis and extending formats.
