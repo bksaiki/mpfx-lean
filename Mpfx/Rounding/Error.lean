@@ -53,7 +53,7 @@ theorem sub_mem_of_le_two_mul (F : FiniteFormat) {x y : Dyadic} (hx : x ∈ F.un
     · rw [Dyadic.coe_real_sub, abs_le, abs_of_nonneg hy0]; constructor <;> linarith
 
 /-- `2x ∈ F` for `x ∈ F`. -/
-private theorem two_mul_mem {F : FiniteFormat} {x : Dyadic} (hx : x ∈ F.unbounded) :
+private theorem two_mul_mem' {F : FiniteFormat} {x : Dyadic} (hx : x ∈ F.unbounded) :
     ∃ d : Dyadic, d ∈ F.unbounded ∧ (d : ℝ) = 2 * x := by
   obtain ⟨m, hm⟩ := F.exists_mul_zpow_canonicalExp hx
   refine ⟨Dyadic.ofIntZpow m (F.canonicalExp x + 1), ofIntZpow_mem_unbounded F
@@ -65,6 +65,12 @@ private theorem two_mul_mem {F : FiniteFormat} {x : Dyadic} (hx : x ∈ F.unboun
       simp [this]
     exact (F.abs_lt_of_mul_zpow_canonicalExp hp hx0 hm).le
   · rw [Dyadic.coe_ofIntZpow, zpow_add_one₀ two_ne_zero]; linear_combination (-2 : ℝ) * hm
+
+/-- `2x ∈ F` for `x ∈ F`. -/
+theorem two_mul_mem {F : FiniteFormat} {x : Dyadic} (hx : x ∈ F.unbounded) :
+    2 * x ∈ F.unbounded := by
+  obtain ⟨d, hd, hd2⟩ := two_mul_mem' hx
+  rwa [show 2 * x = d from Dyadic.ext_real (by rw [hd2]; push_cast; rfl)]
 
 /-- Fast2Sum's middle step for `x ≥ 0`. -/
 private theorem sub_mem_of_add_nonneg {F : FiniteFormat} {rm : RoundingMode}
@@ -83,7 +89,7 @@ private theorem sub_mem_of_add_nonneg {F : FiniteFormat} {rm : RoundingMode}
   rcases le_total 0 (y : ℝ) with hy0 | hy0
   · -- `x ≤ s ≤ 2x`: Sterbenz.
     have hxs := RoundsFinite.mono hrm (by linarith) (RoundsFinite.self rm hx) hs
-    obtain ⟨d, hd, hd2⟩ := two_mul_mem hx
+    obtain ⟨d, hd, hd2⟩ := two_mul_mem' hx
     have hs2 := RoundsFinite.mono hrm (by rw [hd2]; linarith) hs (RoundsFinite.self rm hd)
     rw [hd2] at hs2
     refine ⟨sub_mem_of_le_two_mul F hs.1 hx (by linarith) hs2, ?_⟩
@@ -233,5 +239,46 @@ theorem RoundsFinite.sign_eq {F : FiniteFormat} {rm : RoundingMode} {z e : Dyadi
   · have h0 : RoundsFinite F.unbounded rm 0 e := hz ▸ h
     rw [hz, RoundsFinite.eq_zero_of_zero h0, Dyadic.coe_real_zero]
   · rw [sign_pos hz, sign_pos ((rndDown_pos hz hq).trans_le hde.1)]
+
+/-- Rounding stays within `w ∈ F`: `|x| ≤ w` gives `|z| ≤ w`. -/
+theorem RoundsFinite.abs_le {F : FiniteFormat} {rm : RoundingMode} (hrm : ¬ F.IsUndefined rm)
+    {x : ℝ} {z w : Dyadic} (h : RoundsFinite F.unbounded rm x z) (hw : w ∈ F.unbounded)
+    (hxw : |x| ≤ w) : |(z : ℝ)| ≤ w := by
+  have hup := RoundsFinite.mono hrm (_root_.abs_le.mp hxw).2 h (RoundsFinite.self rm hw)
+  have hdn := RoundsFinite.mono hrm (by rw [Dyadic.coe_real_neg]; exact (_root_.abs_le.mp hxw).1)
+    (RoundsFinite.self rm (F.unbounded.neg_mem hw)) h
+  rw [Dyadic.coe_real_neg] at hdn
+  exact _root_.abs_le.mpr ⟨hdn, hup⟩
+
+/-- Rounding keeps the sign of `x`, and stays at least `w`, when `w ≤ |x|` for a positive
+`w ∈ F`. -/
+theorem RoundsFinite.le_abs {F : FiniteFormat} {rm : RoundingMode} (hrm : ¬ F.IsUndefined rm)
+    {x : ℝ} {z w : Dyadic} (h : RoundsFinite F.unbounded rm x z) (hw : w ∈ F.unbounded)
+    (hw0 : 0 < (w : ℝ)) (hwx : (w : ℝ) ≤ |x|) :
+    (w : ℝ) ≤ |(z : ℝ)| ∧ SignType.sign (z : ℝ) = SignType.sign x := by
+  rcases le_total 0 x with hx | hx
+  · rw [abs_of_nonneg hx] at hwx
+    have := RoundsFinite.mono hrm hwx (RoundsFinite.self rm hw) h
+    rw [abs_of_pos (hw0.trans_le this), sign_pos (hw0.trans_le this), sign_pos (hw0.trans_le hwx)]
+    exact ⟨this, rfl⟩
+  · rw [abs_of_nonpos hx] at hwx
+    have := RoundsFinite.mono hrm (by rw [Dyadic.coe_real_neg]; linarith) h
+      (RoundsFinite.self rm (F.unbounded.neg_mem hw))
+    rw [Dyadic.coe_real_neg] at this
+    rw [abs_of_neg (by linarith), sign_neg (by linarith), sign_neg (by linarith)]
+    exact ⟨by linarith, rfl⟩
+
+/-- **Relative error of nearest rounding**: in the normal range, `|z − x| ≤ 2^(−p)·|x|`. -/
+theorem RoundsFinite.abs_sub_le_mul {F : FiniteFormat} {tb : TieBreak} {p : ℕ}
+    (hp : F.p = p) {x : ℝ} {z : Dyadic} (h : RoundsFinite F.unbounded (.nearest tb) x z)
+    (hx : x ≠ 0) (hn : F.exp ≤ ((Int.log 2 |x| + 1 - p : ℤ) : QExp)) :
+    |(z : ℝ) - x| ≤ 2 ^ (-(p : ℤ)) * |x| := by
+  refine (nearest_error_le_half_ulp h).trans ?_
+  rw [ulp_of_ne_zero F hx, canonicalExp_closed hp hx hn,
+    show Int.log 2 |x| + 1 - (p : ℤ) = Int.log 2 |x| + -(p : ℤ) + 1 by ring,
+    zpow_add_one₀ two_ne_zero, zpow_add₀ two_ne_zero, mul_div_cancel_right₀ _ two_ne_zero,
+    mul_comm]
+  exact mul_le_mul_of_nonneg_left (Int.zpow_log_le_self one_lt_two (abs_pos.mpr hx))
+    (zpow_pos two_pos _).le
 
 end Mpfx

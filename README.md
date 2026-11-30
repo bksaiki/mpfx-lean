@@ -158,15 +158,18 @@ operation produces (`special_mem_opMul_iff`, `special_mem_opAdd_iff`,
 ### Round-to-odd arithmetic by EFTs (mpfx `engine_eft.hpp`)
 
 `Mpfx.Eft` models the C++ engine that computes round-to-odd results with
-error-free transformations. The hardware (`Eft.Hardware`) rounds to nearest into an
-IEEE-like format; bit manipulation is replaced by `nextUp`/`nextDown`.
+error-free transformations. Each operation of the C++ type rounds to nearest-even
+into its format `F` (`Eft.roundNE F S O`); the result is round-to-odd in the same
+`F`. Bit manipulation is replaced by `nextUp`/`nextDown`.
 
 | `engine_eft.hpp` | Lean | File |
 | --- | --- | --- |
 | `round_finalize`: round to odd from a faithful `h` and the sign of the error | `Eft.roundFinalize_eq` | `Mpfx/Eft.lean` |
 | `fast_two_sum` is error-free for `\|b\| ≤ \|a\|`, without overflow | `Eft.fastTwoSum_eq`; `RoundsFinite.sub_mem_of_add`, `RoundsFinite.add_sub_mem` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Error.lean` |
-| `add`, `sub` round to odd for `x ∈ F₁`, `y ∈ F₂` with `F₁ ⊕ F₂` within the hardware bound | `Eft.add_eq`, `Eft.sub_eq`; `not_overflows_of_boundOK` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Monotone.lean` |
-| `mul` (`two_prod` by FMA) rounds to odd for `x ∈ F₁`, `y ∈ F₂` with `F₁ ⊗ F₂` within the hardware bound and its exponent at least the hardware's | `Eft.mul_eq`; `RoundsFinite.sign_eq` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Error.lean` |
+| `add`, `sub` round to odd for `x ∈ F₁`, `y ∈ F₂` with `F₁ ⊕ F₂` within `F`'s bound | `Eft.add_eq`, `Eft.sub_eq`; `not_overflows_of_boundOK` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Monotone.lean` |
+| `sqrt` rounds to odd for positive `x ∈ F₁` with `F₁.exp ≥ emin + 2p − 1` and `≥ 2·emin + 4p` (`p ≥ 2`, bound `≥ 9`) | `Eft.sqrt_eq`; `RoundsFinite.abs_sub_le_mul`, `RoundsFinite.le_abs` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Error.lean` |
+| `div` rounds to odd for `x ∈ F₁`, nonzero `y ∈ F₂` with every nonzero `\|x/y\| ≥ 2^K`, `K ≥ emin + 2p − 1`, `K + e₂ ≥ emin + p − 1`, and `B₁ ≤ 2^e₂·M` | `Eft.div_eq` | `Mpfx/Eft.lean` |
+| `mul` (`two_prod` by FMA) rounds to odd for `x ∈ F₁`, `y ∈ F₂` with `F₁ ⊗ F₂` within `F`'s bound and its exponent at least `F`'s | `Eft.mul_eq`; `RoundsFinite.sign_eq` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Error.lean` |
 
 Remaining operations and their edge cases are in
 [`docs/agents/EFT_PLAN.md`](docs/agents/EFT_PLAN.md).
@@ -316,7 +319,7 @@ standard axioms.
 | `Mpfx/DoubleRounding/Counterexample.lean`, `Counterexample/` | §5.2 counterexamples. |
 | `Mpfx/DoubleRounding/NearestMidpoint.lean` | Nearest double rounding below the midpoint (Roux Lemma 16). |
 | `Mpfx/DoubleRounding/{Mul,Add,Sqrt,Div}.lean` | Roux: `×`, `+`/`−`, `√`, `/`. |
-| `Mpfx/Eft.lean` | mpfx's `engine_eft.hpp`: `fast_two_sum`, `two_sum`, `two_prod`, `round_finalize`, `add`, `sub`, `mul`. |
+| `Mpfx/Eft.lean` | mpfx's `engine_eft.hpp`: `round_finalize`, `two_sum`, `two_prod`, `two_sqrt`, `two_div`; `add`, `sub`, `mul`, `sqrt`, `div`. |
 | `MpfxTest/` | `lake test` examples: the maps against IEEE 754 §7.4, IEEE double rounding. |
 | `Fpy/Value.lean`, `Syntax.lean`, `Semantics.lean` | FPy values, syntax, semantics, determinism. |
 | `Fpy/Ops.lean` | FPy's operators on `Num`, `RoundCtx`, the signature `fpy`. |
