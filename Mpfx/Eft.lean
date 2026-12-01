@@ -10,7 +10,9 @@ exact result to nearest-even into `T`'s format `F` (`roundNE`); from these, each
 function computes the round-to-odd result in the same `F`. The C++ finds the odd
 neighbour by bit manipulation; here it is `nextUp` or `nextDown`.
 
-* `add`, `sub`: `two_sum` gives the rounded sum and its exact error.
+* `add`, `sub`: `two_sum` gives the rounded sum and its exact error. `addOverflow` and
+  `subOverflow` also get overflow right: where `two_sum` overflows, they redo `add` at half
+  scale and double.
 * `mul`: `two_prod` gives the error through an FMA. It needs only the right sign, so
   the condition is that the exact product lies on `F`'s minimum quantum, where
   rounding cannot flush a nonzero error to `0`.
@@ -168,6 +170,21 @@ noncomputable def fma (x y z : WithSpecial Dyadic) : WithSpecial Dyadic :=
   | .finite _, .finite _, .finite _ =>
     roundFinalize F (eftFma F S O x y z).1 (eftFma F S O x y z).2
   | x, y, z => roundNE F S O (x * y + z).toReal
+
+/-- `add` with round-to-odd's overflow: if `two_sum`'s sum overflows, `two_sum` and
+`round_finalize` on `x/2` and `y/2`, then double. -/
+noncomputable def addOverflow (x y : WithSpecial Dyadic) : WithSpecial Dyadic :=
+  match x, y, (twoSum F S O x y).1 with
+  | .finite _, .finite _, .finite _ => add F S O x y
+  | .finite _, .finite _, _ =>
+    let h := WithSpecial.finite Dyadic.half
+    roundNE F S O (WithSpecial.finite 2 *
+      add F S O (roundNE F S O (x * h).toReal) (roundNE F S O (y * h).toReal)).toReal
+  | x, y, _ => roundNE F S O (x + y).toReal
+
+/-- `sub` with round-to-odd's overflow: `addOverflow(x, −y)`. -/
+noncomputable def subOverflow (x y : WithSpecial Dyadic) : WithSpecial Dyadic :=
+  addOverflow F S O x (-y)
 
 open Classical in
 /-- `distill3`: `(s0, e0) = two_sum(a0, a1)` (`fast_two_sum` if `sorted`),
@@ -1496,5 +1513,141 @@ theorem add3_eq (hodd : ¬ F.IsUndefined .toOdd) (hrep : Format.BoundRep F.toFor
     refine add3_eq_of_lt hodd hp h2p hemin hx hy hz (M := B.val) (hrep B hb)
       (fun d hd => by rw [hb]; exact boundOK_coe_of_abs_le hd) ?_
     linarith [hhigh B hb, hbound hb₁ hx₁, hbound hb₂ hy₂, hbound hb₃ hz₃]
+
+/-! ## `add` with overflow -/
+
+open Classical in
+/-- **`addOverflow` rounds to odd, overflow included**: for `x, y ∈ F` it returns
+`rnd F S O .toOdd (x + y)`, when `F`'s largest value `M` is odd, `O` overflows to special
+values (both IEEE-like), and `emin + p + 1 ≤ cexp M`, so an overflowing sum halves exactly.
+Round-to-nearest-even overflows from `M + ½ulp(M)` but round-to-odd only from `M + ulp(M)`;
+at half scale nothing overflows, and doubling commutes with round-to-odd
+(`RoundsFinite.toOdd_two_mul`). -/
+theorem addOverflow_eq (hodd : ¬ F.IsUndefined .toOdd) (hrep : Format.BoundRep F.toFormat)
+    {p : ℕ} (hp : F.p = p) (h2p : 2 ≤ p) {emin : ℤ} (hemin : F.exp = emin) {M : NonNegDyadic}
+    (hb : F.b = M) (hMo : F.IsOdd M.val) (hsub : emin + p + 1 ≤ F.canonicalExp M.val)
+    (hO : ∀ neg, ∃ s, O.map neg = .special s) {x y : Dyadic} (hx : x ∈ F) (hy : y ∈ F) :
+    rnd F S O .toOdd (.finite ((x : ℝ) + y)) =
+      .value (addOverflow F S O (.finite x) (.finite y)) := by
+  have hrn := not_isUndefined_nearest hodd
+  set m : Dyadic := M.val
+  have hM : m ∈ F.unbounded := hrep M hb
+  have hbnd : ∀ d : Dyadic, Format.boundOK F.b d ↔ |(d : ℝ)| ≤ m := fun d => by
+    rw [hb]; exact ⟨abs_coe_real_le_of_boundOK, boundOK_coe_of_abs_le⟩
+  have hxm := (hbnd x).mp hx.2.2
+  have hym := (hbnd y).mp hy.2.2
+  have hm0 : (0 : ℝ) ≤ m := (abs_nonneg _).trans hxm
+  have hmF : m ∈ F := mem_of_mem_unbounded_of_boundOK hM ((hbnd m).mpr (abs_of_nonneg hm0).le)
+  set v : ℝ := (x : ℝ) + y with hv
+  set t := rndUnbounded F .toOdd v hodd
+  have ht : RoundsFinite F.unbounded .toOdd v t := rndUnbounded_satisfies _ _ _ _
+  set s := rndUnbounded F (.nearest .toEven) v hrn
+  have hs : RoundsFinite F.unbounded (.nearest .toEven) v s := rndUnbounded_satisfies _ _ _ _
+  have hrnd : rnd F S O .toOdd (.finite v) =
+      if Format.boundOK F.b t then .value (.finite t)
+      else .value (O.map (decide ((t : ℚ) < 0))) := by
+    simp only [rnd, dif_neg hodd]; rfl
+  rw [hrnd]
+  by_cases hsb : Format.boundOK F.b s
+  · -- No overflow in `two_sum`: `add`, and `t` stays within `m` (`m` is odd).
+    have hts := twoSum_eq (S := S) (O := O) hrn hx hy
+      (fun ⟨r, hr, hnb⟩ => hnb (RoundsFinite.unique hrn hr hs ▸ hsb))
+    have htm : |(t : ℝ)| ≤ m := by
+      by_cases hvm : |v| ≤ m
+      · exact abs_faithful_le_of_le hM hvm ht.2.1
+      -- `|s| ≤ m < |v|` makes `s = ±m`, odd, so `t = s`.
+      push Not at hvm
+      have hsm := (hbnd s).mp hsb
+      have hms := le_abs_faithful_of_le hM hm0 hvm.le hs.isFaithfulRound
+      have hso : F.IsOdd s := by
+        rcases le_total 0 (s : ℝ) with h | h
+        · rw [show s = m from Dyadic.ext_real (by rw [abs_of_nonneg h] at hsm hms; linarith)]
+          exact hMo
+        · rw [show s = -m from Dyadic.ext_real (by
+            rw [abs_of_nonpos h] at hsm hms; rw [Dyadic.coe_real_neg]; linarith)]
+          exact hMo.neg
+      rw [RoundsFinite.unique hodd ht ⟨hs.1, hs.isFaithfulRound, fun _ => hso⟩]
+      exact hsm
+    rw [if_pos ((hbnd t).mpr htm)]
+    simp only [addOverflow]
+    rw [hts]
+    dsimp only
+    rw [add_eq_of_not_overflows hodd hx hy
+      (fun ⟨r, hr, hnb⟩ => hnb (RoundsFinite.unique hrn hr hs ▸ hsb))]
+  -- `two_sum`'s sum overflows to a special value.
+  have hsum : (twoSum F S O (.finite x) (.finite y)).1 = O.map (decide ((s : ℚ) < 0)) := by
+    have hfst : ∀ a b : Dyadic, (a : ℝ) + b = v →
+        (fastTwoSum F S O (.finite a) (.finite b)).1 = O.map (decide ((s : ℚ) < 0)) := by
+      intro a b hab
+      simp only [fastTwoSum]
+      rw [show (WithSpecial.finite a + .finite b : WithSpecial Dyadic) = .finite (a + b) from rfl,
+        roundNE_toReal hrn, Dyadic.coe_real_add, hab, if_neg hsb]
+    simp only [twoSum]
+    split_ifs
+    · exact hfst y x (by rw [add_comm])
+    · exact hfst x y rfl
+  obtain ⟨sp, hsp⟩ := hO (decide ((s : ℚ) < 0))
+  -- Then `|v| ≥ m + ½·2^cexp m`, so `|x|, |y| ≥ ½·2^cexp m`, and `x/2`, `y/2` are exact.
+  have hvL : (m : ℝ) + 2 ^ (F.canonicalExp m - 1) ≤ |v| := by
+    by_contra h
+    push Not at h
+    exact hsb ((hbnd s).mpr (hs.abs_le_of_lt hemin hM hm0 h))
+  have hpow := zpow_le_zpow_right₀ (one_le_two (α := ℝ))
+    (by omega : emin + p ≤ F.canonicalExp m - 1)
+  have hvxy := abs_add_le (x : ℝ) y
+  rw [← hv] at hvxy
+  have hhalf : ∀ {a : Dyadic}, a ∈ F → (2 : ℝ) ^ (F.canonicalExp m - 1) ≤ |(a : ℝ)| →
+      a * Dyadic.half ∈ F ∧
+        roundNE F S O (WithSpecial.finite a * .finite Dyadic.half).toReal =
+          .finite (a * Dyadic.half) := by
+    intro a ha haL
+    have ha0 : (a : ℝ) ≠ 0 := fun h => by
+      rw [h, abs_zero] at haL; linarith [zpow_pos (two_pos (α := ℝ)) (F.canonicalExp m - 1)]
+    have hc : emin < F.canonicalExp a := by
+      have h1 := F.log_sub_p_le_canonicalExp ha0 hp
+      have h2 := (Int.zpow_le_iff_le_log one_lt_two (abs_pos.mpr ha0)).mp (by exact_mod_cast haL)
+      omega
+    have hmem := half_mem hemin (mem_unbounded_of_mem ha) hc
+    have hab : Format.boundOK F.b (a * Dyadic.half) := (hbnd _).mpr (by
+      rw [Dyadic.coe_real_mul, Dyadic.coe_half, abs_mul]
+      linarith [(hbnd a).mp ha.2.2, abs_nonneg (a : ℝ), abs_of_pos (by norm_num : (0 : ℝ) < 1 / 2)])
+    exact ⟨mem_of_mem_unbounded_of_boundOK hmem hab, round_of_mem hrn hmem hab⟩
+  obtain ⟨hx2, hrx⟩ := hhalf hx (by linarith)
+  obtain ⟨hy2, hry⟩ := hhalf hy (by linarith)
+  have hv2 : ((x * Dyadic.half : Dyadic) : ℝ) + (y * Dyadic.half : Dyadic) = v / 2 := by
+    simp only [Dyadic.coe_real_mul, Dyadic.coe_half, hv]; ring
+  -- At half scale `add` rounds to odd, and doubling gives `t`.
+  have hadd := add_eq_of_not_overflows (S := S) (O := O) hodd hx2 hy2
+    (not_overflows_of_abs_le hrn hmF (by rw [hv2, abs_div, abs_two]; linarith))
+  set w : ℝ := ((x * Dyadic.half : Dyadic) : ℝ) + (y * Dyadic.half : Dyadic)
+  set r := rndUnbounded F .toOdd w hodd
+  have hr : RoundsFinite F.unbounded .toOdd w r := rndUnbounded_satisfies _ _ _ _
+  have htr : t = 2 * r := by
+    have h2 := hr.toOdd_two_mul hp h2p hemin (by
+      rw [hv2, abs_div, abs_two]
+      have := two_zpow_dbl (emin + p)
+      rw [show emin + (p : ℤ) - 1 = emin + p - 1 by ring] at this
+      linarith)
+    rw [hv2, show 2 * (v / 2) = v by ring] at h2
+    exact RoundsFinite.unique hodd ht h2
+  simp only [addOverflow]
+  rw [hsum, hsp]
+  dsimp only
+  rw [hrx, hry, hadd,
+    show (WithSpecial.finite 2 * .finite r : WithSpecial Dyadic) = .finite (2 * r) from rfl,
+    roundNE_toReal hrn, RoundsFinite.eq_of_mem (two_mul_mem hr.1) (rndUnbounded_satisfies _ _ _ _),
+    ← htr]
+  split_ifs <;> rfl
+
+/-- **`subOverflow` rounds to odd, overflow included**, under the conditions of
+`addOverflow_eq`. -/
+theorem subOverflow_eq (hodd : ¬ F.IsUndefined .toOdd) (hrep : Format.BoundRep F.toFormat)
+    {p : ℕ} (hp : F.p = p) (h2p : 2 ≤ p) {emin : ℤ} (hemin : F.exp = emin) {M : NonNegDyadic}
+    (hb : F.b = M) (hMo : F.IsOdd M.val) (hsub : emin + p + 1 ≤ F.canonicalExp M.val)
+    (hO : ∀ neg, ∃ s, O.map neg = .special s) {x y : Dyadic} (hx : x ∈ F) (hy : y ∈ F) :
+    rnd F S O .toOdd (.finite ((x : ℝ) - y)) =
+      .value (subOverflow F S O (.finite x) (.finite y)) := by
+  have := addOverflow_eq (S := S) hodd hrep hp h2p hemin hb hMo hsub hO hx (F.neg_mem hy)
+  rwa [Dyadic.coe_real_neg, ← sub_eq_add_neg] at this
 
 end Mpfx.Eft

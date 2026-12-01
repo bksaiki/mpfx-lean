@@ -34,7 +34,8 @@ exact-rational simulation over small IEEE-like formats before proving each one.
 | add4 | unknown whether three distillation passes make `a[0]` faithful; simulation (900k random cases, `p = 2..4`) found no failure | add3's method |
 | all | `h = ±0` with `l ≠ 0` of the opposite sign: the C++ computes `0 − 1`, a NaN pattern | appears impossible for add/sub/mul/div/sqrt |
 
-Done: `add`, `sub`, `mul`, `sqrt`, `div`, `fma`, `add3`. The sqrt and div conditions are
+Done: `add`, `sub`, `mul`, `sqrt`, `div`, `fma`, `add3`; `addOverflow` and `subOverflow`, exact
+against `rnd .toOdd` including overflow (not in the C++ yet). The sqrt and div conditions are
 sufficient, not tight. Also open: overflow (the C++ release build saturates to `±maxFinite`;
 debug builds assert).
 
@@ -100,3 +101,17 @@ Overflow: `|x0| + |x1| + |x2| < M` (a value `M` of `F` within bound) suffices, a
 shows `≤ M` fails: `p = 3`, `M = 14`, `−10 − 1 − 3`: `x0 + x1 = −11` ties to `−12`, then
 `−12 − 3 = −15` ties to `−16`. Every rounded input is within `M + ½·2^cexp M`, which rounds
 within `M` (`RoundsFinite.abs_le_of_lt`).
+
+## addOverflow: overflow-correct `add` (mechanized as `addOverflow_eq`; `subOverflow` is `addOverflow(x, −y)`)
+
+`add` overflows wrongly on `[M + ½ulp(M), M + ulp(M))` for IEEE-like `F` (`M` odd): RNE
+overflows there (`two_sum`'s sum is `±∞`), but round-to-odd gives `±M`. On overflow,
+`addOverflow` runs `two_sum`/`round_finalize` on `x/2`, `y/2` and returns `2 * r`:
+
+1. `|v| ≥ M + ½ulp(M)` forces `|x|, |y| ≥ ½ulp(M)`, so with `emin + p + 1 ≤ cexp M` the halves
+   are exact (`half_mem`), and `|v/2| ≤ M` cannot overflow: `r = RTO(v/2)`.
+2. `RTO(v) = 2r` above the subnormal range, `p ≥ 2` (`RoundsFinite.toOdd_two_mul`).
+3. RNE of `2r ∈ F` is `2r` if `|2r| ≤ M`, otherwise `O`, as for round-to-odd.
+
+Without overflow, `M` odd keeps `RTO(v)` within `M`. Simulation (`p = 2..4`) found no failure;
+with `M` even, both `add` and `addOverflow` fail even without overflow.

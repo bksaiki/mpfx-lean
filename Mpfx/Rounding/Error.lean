@@ -861,4 +861,95 @@ theorem RoundsFinite.isFaithfulRound_of_near {F : FiniteFormat} (hodd : ¬ F.IsU
   · exact .inr ⟨hr.1, h, fun z hz hzv => by
       have := rndUp_min F _ hz hzv; rw [hup] at this; linarith⟩
 
+/-- `z/2 ∈ F` for `z ∈ F` above the subnormal step. -/
+theorem half_mem {F : FiniteFormat} {e : ℤ} (hexp : F.exp = (e : QExp)) {z : Dyadic}
+    (hz : z ∈ F.unbounded) (hc : e < F.canonicalExp z) : z * Dyadic.half ∈ F.unbounded := by
+  have hz0 : (z : ℝ) ≠ 0 := fun h => by rw [h, canonicalExp_zero F hexp] at hc; omega
+  obtain ⟨k, hk⟩ := F.exists_mul_zpow_canonicalExp hz
+  have hmem := ofIntZpow_mem_unbounded F (k := k) (e := F.canonicalExp z - 1)
+    (fun {e'} he' => by rw [hexp] at he'; have := WithBot.coe_injective he'; omega)
+    (fun hp => (F.abs_lt_of_mul_zpow_canonicalExp hp hz0 hk).le)
+  convert hmem using 1
+  exact Dyadic.ext_real (by
+    rw [Dyadic.coe_ofIntZpow, Dyadic.coe_real_mul, Dyadic.coe_half, zpow_sub_one₀ two_ne_zero]
+    linear_combination (1 / 2 : ℝ) * hk)
+
+/-- **Round-to-odd commutes with doubling** above the subnormal range (`p ≥ 2`): doubling
+maps `F`'s values there onto `F`'s values, keeping the significand. -/
+theorem RoundsFinite.toOdd_two_mul {F : FiniteFormat} {p : ℕ} (hp : F.p = p) (h2p : 2 ≤ p)
+    {e : ℤ} (hexp : F.exp = (e : QExp)) {x : ℝ} {r : Dyadic}
+    (hr : RoundsFinite F.unbounded .toOdd x r) (hx : (2 : ℝ) ^ (e + p - 1) ≤ |x|) :
+    RoundsFinite F.unbounded .toOdd (2 * x) (2 * r) := by
+  obtain ⟨hrm, hf, hodd⟩ := hr
+  have h2r : ((2 * r : Dyadic) : ℝ) = 2 * r := by rw [Dyadic.coe_real_mul]; rfl
+  have hpos := zpow_pos (two_pos (α := ℝ)) (e + p - 1)
+  have h2e := two_zpow_dbl (e + p)
+  have h2z : ((Dyadic.ofIntZpow 1 (e + p - 1) : Dyadic) : ℝ) = 2 ^ (e + p - 1) := by
+    rw [Dyadic.coe_ofIntZpow]; simp
+  have hrL : (2 : ℝ) ^ (e + p - 1) ≤ |(r : ℝ)| := by
+    have := le_abs_faithful_of_le (F.zpow_mem_unbounded (j := e + p - 1)
+      (by rw [hexp]; exact_mod_cast (by omega : e ≤ e + p - 1))) (by rw [h2z]; positivity)
+      (by rwa [h2z]) hf
+    rwa [h2z] at this
+  have hx0 : x ≠ 0 := fun h => by rw [h, abs_zero] at hx; linarith
+  have hr0 : (r : ℝ) ≠ 0 := fun h => by rw [h, abs_zero] at hrL; linarith
+  have hs := hf.same_side F.unbounded.zero_mem (by rwa [Dyadic.coe_real_zero])
+    (by rwa [Dyadic.coe_real_zero])
+  rw [Dyadic.coe_real_zero, sub_zero, sub_zero] at hs
+  -- A value of `F` between `2r` and `2x` is at least `2^(e + p)`, so halves into `F`.
+  have hhalf : ∀ z : Dyadic, z ∈ F.unbounded →
+      (2 * (r : ℝ) ≤ z ∧ (z : ℝ) ≤ 2 * x) ∨ (2 * x ≤ (z : ℝ) ∧ (z : ℝ) ≤ 2 * r) →
+      z * Dyadic.half ∈ F.unbounded ∧ ((z * Dyadic.half : Dyadic) : ℝ) = z / 2 := by
+    intro z hz hbtw
+    refine ⟨half_mem hexp hz ?_, by rw [Dyadic.coe_real_mul, Dyadic.coe_half]; ring⟩
+    have hzL : (2 : ℝ) ^ (e + p) ≤ |(z : ℝ)| := by
+      rcases lt_or_gt_of_ne hx0 with hneg | hpos'
+      · have : (r : ℝ) < 0 := by nlinarith
+        rw [abs_of_neg hneg] at hx; rw [abs_of_neg this] at hrL
+        rw [abs_of_neg (by rcases hbtw with h | h <;> linarith)]
+        rcases hbtw with h | h <;> linarith
+      · have : (0 : ℝ) < r := by nlinarith
+        rw [abs_of_pos hpos'] at hx; rw [abs_of_pos this] at hrL
+        rw [abs_of_pos (by rcases hbtw with h | h <;> linarith)]
+        rcases hbtw with h | h <;> linarith
+    have hz0 : (z : ℝ) ≠ 0 := fun h => by
+      rw [h, abs_zero] at hzL; linarith [zpow_pos (two_pos (α := ℝ)) (e + p)]
+    have h1 := F.log_sub_p_le_canonicalExp hz0 hp
+    have h2 := (Int.zpow_le_iff_le_log one_lt_two (abs_pos.mpr hz0)).mp (by exact_mod_cast hzL)
+    omega
+  have hfaith : IsFaithfulRound F.unbounded (2 * x) (2 * r) := by
+    rcases hf with ⟨-, hrx, hmax⟩ | ⟨-, hxr, hmin⟩
+    · refine .inl ⟨two_mul_mem hrm, by rw [h2r]; linarith, fun z hz hzx => ?_⟩
+      by_contra hlt
+      push Not at hlt
+      rw [h2r] at hlt
+      obtain ⟨hzm, hzv⟩ := hhalf z hz (.inl ⟨hlt.le, hzx⟩)
+      have := hmax _ hzm (by rw [hzv]; linarith)
+      rw [hzv] at this
+      linarith
+    · refine .inr ⟨two_mul_mem hrm, by rw [h2r]; linarith, fun z hz hxz => ?_⟩
+      by_contra hlt
+      push Not at hlt
+      rw [h2r] at hlt
+      obtain ⟨hzm, hzv⟩ := hhalf z hz (.inr ⟨hxz, hlt.le⟩)
+      have := hmin _ hzm (by rw [hzv]; linarith)
+      rw [hzv] at this
+      linarith
+  refine ⟨two_mul_mem hrm, hfaith, fun hne => ?_⟩
+  -- `2r` keeps `r`'s significand at one exponent higher.
+  have hp1 : F.unbounded.p ≠ ((1 : ℕ) : Prec) := by
+    rw [FiniteFormat.unbounded_p, hp]; exact fun h => by have := Nat.cast_injective h; omega
+  have hodd' := hodd (fun h => hne (by rw [h2r, h]))
+  rw [FiniteFormat.isOdd_iff_odd _ hp1, FiniteFormat.unbounded_canonicalExp] at hodd' ⊢
+  obtain ⟨c, hc, hco⟩ := hodd'
+  have hlog : e + p - 1 ≤ Int.log 2 |(r : ℝ)| :=
+    (Int.zpow_le_iff_le_log one_lt_two (abs_pos.mpr hr0)).mp (by exact_mod_cast hrL)
+  have hce : F.canonicalExp ((2 * r : Dyadic) : ℝ) = F.canonicalExp (r : ℝ) + 1 := by
+    have h2r' : ((2 * r : Dyadic) : ℝ) = r * 2 ^ (1 : ℤ) := by rw [h2r]; ring
+    rw [canonicalExp_expFinite hp hexp (by rw [h2r']; positivity),
+      canonicalExp_expFinite hp hexp hr0, h2r', log_abs_real_mul_zpow hr0,
+      max_eq_left (by omega), max_eq_left (by omega)]
+    ring
+  exact ⟨c, by rw [hce, zpow_add_one₀ two_ne_zero, h2r]; linear_combination 2 * hc, hco⟩
+
 end Mpfx
