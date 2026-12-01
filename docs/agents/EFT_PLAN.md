@@ -31,10 +31,10 @@ exact-rational simulation over small IEEE-like formats before proving each one.
 
 | Op | Suspected failure | Candidate side condition |
 |---|---|---|
-| add3, add4 | unknown whether two (three) distillation passes make `a[0]` faithful | test first |
+| add4 | unknown whether three distillation passes make `a[0]` faithful; simulation (900k random cases, `p = 2..4`) found no failure | add3's method |
 | all | `h = ±0` with `l ≠ 0` of the opposite sign: the C++ computes `0 − 1`, a NaN pattern | appears impossible for add/sub/mul/div/sqrt |
 
-Done: `add`, `sub`, `mul`, `sqrt`, `div`, `fma`. The sqrt and div conditions are
+Done: `add`, `sub`, `mul`, `sqrt`, `div`, `fma`, `add3`. The sqrt and div conditions are
 sufficient, not tight. Also open: overflow (the C++ release build saturates to `±maxFinite`;
 debug builds assert).
 
@@ -75,3 +75,28 @@ Requiring only `|xy| ≤ M` and `|xy + z| ≤ M` is not enough, a spurious overf
 with `p = 4`, `M = 30`, `x = −24`, `y = −9/8`, `z = −30`, `xy = 27` rounds (a tie) to
 `u1 = 28`, so `z + u2 = −31`, a tie between `−30` and `−32` that RNE overflows to `−∞`,
 although `xy + z = −3`.
+
+## add3: proof (mechanized as `add3_eq`)
+
+Simulation: exhaustive over `p = 2..4` (normal and subnormal), about 1.7M triples, no
+failure; `p = 1` fails (e.g. `16 + 16 + 16`). The output `a[0]` is faithful but not always
+`RN(v)`, so the proof goes through `roundFinalize_eq`. Notation as for fma, `v = x0 + x1 + x2`.
+
+1. **Pass 1** (`distill3<false>`): `s0 = RN(x0 + x1)`, `s1 = RN(s0 + x2)`, `b1 = RN(e0 + e1)`.
+   If `s0 + x2 ∉ F` then `|e0 + e1| ≤ |s1|` (`p ≥ 2`): `|e1| ≤ 2^(cexp y − 1) ≤ |s1|/4` for
+   `y = s0 + x2` normal, and `|e0| ≤ 2^(cexp s0 − 1) ≤ |s1|/2` (`|s0| ≤ 2|y|` by Sterbenz).
+   So a swap (`|s1| < |b1|`) forces `e1 = 0`, `b1 = e0`, `b2 = 0`. Either way the output
+   `(A, B, C)` has `|B| ≤ |A|` and `B = RN(B + C)`.
+2. **Pass 2** (`distill3<true>`): `|C| ≤ 2^(cexp B − 1)` and `W = A + B` lies on `2^cexp B`.
+   **Lemma** (`RoundsFinite.isFaithfulRound_of_near`): for `w` on `2^m` (`m ≥ emin`) and
+   `|a| ≤ 2^(m−1)`, `RN(RN(w) + a)` is faithful for `w + a`. If `w ∉ F`, its neighbours
+   `d < w < u` are `2^m` away; for `RN(w) = d` and `a < 0`, values of `F` below `d` lie on
+   `2^(cexp w − 1)`, so are at least `2^m` away, and at exactly `2^m` both roundings are ties
+   between neighbours of opposite parity, so both pick `d`.
+3. No swap: `|v − s1| ≤ |s1|` for a faithful `s1` of a multiple of `2^emin`, so
+   `|b1| ≤ |s1|`; `b1 = RN(v − s1)` has its sign, and `roundFinalize_eq` applies.
+
+Overflow: `|x0| + |x1| + |x2| < M` (a value `M` of `F` within bound) suffices, and simulation
+shows `≤ M` fails: `p = 3`, `M = 14`, `−10 − 1 − 3`: `x0 + x1 = −11` ties to `−12`, then
+`−12 − 3 = −15` ties to `−16`. Every rounded input is within `M + ½·2^cexp M`, which rounds
+within `M` (`RoundsFinite.abs_le_of_lt`).
