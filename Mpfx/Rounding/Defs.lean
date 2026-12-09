@@ -68,6 +68,11 @@ def FiniteFormat.IsUndefined (F : FiniteFormat) (rm : RoundingMode) : Prop :=
     (rm : RoundingMode) :
     F.unbounded.IsUndefined rm = F.IsUndefined rm := rfl
 
+/-- Round-to-odd is defined exactly when round-to-nearest-even is. -/
+theorem not_isUndefined_nearest {F : FiniteFormat} (h : ¬ F.IsUndefined .toOdd) :
+    ¬ F.IsUndefined (.nearest .toEven) :=
+  fun ⟨h1, h2, _⟩ => h ⟨h1, h2, .inl rfl⟩
+
 /-! ### Special-value and overflow maps -/
 
 /-- Where special inputs go. -/

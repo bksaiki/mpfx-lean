@@ -457,6 +457,14 @@ theorem canonicalExp_subnormal {F : FiniteFormat} {p : ℕ} {emin : ℤ}
     (h : Int.log 2 |v| + 1 - (p : ℤ) ≤ emin) : F.canonicalExp v = emin := by
   rw [canonicalExp_expFinite hp hexp hv]; exact max_eq_right h
 
+/-- Closed form in the **normal** range: above the quantum, `canonicalExp` is
+`log₂|v| + 1 − p`. -/
+theorem canonicalExp_normal {F : FiniteFormat} {p : ℕ} {emin : ℤ}
+    (hp : F.p = (p : Prec)) (hexp : F.exp = (emin : QExp)) {v : ℝ} (hv : v ≠ 0)
+    (h : emin < F.canonicalExp v) : F.canonicalExp v = Int.log 2 |v| + 1 - p := by
+  rw [canonicalExp_expFinite hp hexp hv] at h ⊢
+  exact max_eq_left (le_of_lt ((lt_max_iff.mp h).resolve_right (lt_irrefl _)))
+
 /-- `canonicalExp` depends only on the binade `Int.log 2 |·|` (away from `0`):
 equal logs give equal canonical exponents. -/
 theorem canonicalExp_eq_of_log_eq (F : FiniteFormat) {y z : ℝ} (hy : y ≠ 0) (hz : z ≠ 0)
@@ -485,6 +493,13 @@ theorem canonicalExp_zero (F : FiniteFormat) {e : ℤ} (hexp : F.exp = (e : QExp
   cases F.p using ENat.recTopCoe with
   | top => simp only [hexp]; rfl
   | coe p => simp [hexp]
+
+/-- With a minimum quantum, `canonicalExp` is monotone in magnitude, `0` included. -/
+theorem canonicalExp_mono_of_exp (F : FiniteFormat) {e : ℤ} (hexp : F.exp = (e : QExp))
+    {y z : ℝ} (h : |y| ≤ |z|) : F.canonicalExp y ≤ F.canonicalExp z := by
+  by_cases hy : y = 0
+  · rw [hy, canonicalExp_zero F hexp]; exact F.exp_le_canonicalExp _ hexp
+  · exact F.canonicalExp_mono hy h
 
 /-- **Every value is a multiple of `2^canonicalExp`**: `z = m · 2^cexp z`.
 Each constraint of the format makes `z` a multiple of its own exponent — the
