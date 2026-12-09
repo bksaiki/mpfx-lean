@@ -160,22 +160,24 @@ operation produces (`special_mem_opMul_iff`, `special_mem_opAdd_iff`,
 `Mpfx.Eft` models the C++ engine that computes round-to-odd results with
 error-free transformations. Each operation of the C++ type rounds to nearest-even
 into its format `F` (`Eft.roundNE F S O`); the result is round-to-odd in the same
-`F`. Bit manipulation is replaced by `nextUp`/`nextDown`.
+`F`. Bit manipulation is replaced by `nextUp`/`nextDown`. `F`'s bound is a value of `F`
+(`BoundRep`); `sqrt`, `div`, `fma`, `add3` and `addOverflow` also need a finite precision `p`
+and minimum exponent `emin`.
 
 | `engine_eft.hpp` | Lean | File |
 | --- | --- | --- |
 | `round_finalize`: round to odd from a faithful `h` and the sign of the error | `Eft.roundFinalize_eq` | `Mpfx/Eft.lean` |
 | `fast_two_sum` is error-free for `\|b\| ≤ \|a\|`, without overflow | `Eft.fastTwoSum_eq`; `RoundsFinite.sub_mem_of_add`, `RoundsFinite.add_sub_mem` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Error.lean` |
 | `add`, `sub` round to odd for `x ∈ F₁`, `y ∈ F₂` with `F₁ ⊕ F₂` within `F`'s bound | `Eft.add_eq`, `Eft.sub_eq`; `not_overflows_of_boundOK` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Monotone.lean` |
+| `mul` (`two_prod` by FMA) rounds to odd for `x ∈ F₁`, `y ∈ F₂` with `F₁ ⊗ F₂` within `F`'s bound and its exponent at least `F`'s | `Eft.mul_eq`; `RoundsFinite.sign_eq` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Error.lean` |
 | `sqrt` rounds to odd for positive `x ∈ F₁` with `F₁.exp ≥ emin + 2p − 1` and `≥ 2·emin + 4p` (`p ≥ 2`, bound `≥ 9`) | `Eft.sqrt_eq`; `RoundsFinite.abs_sub_le_mul`, `RoundsFinite.le_abs` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Error.lean` |
 | `div` rounds to odd for `x ∈ F₁`, nonzero `y ∈ F₂` with every nonzero `\|x/y\| ≥ 2^K`, `K ≥ emin + 2p − 1`, `K + e₂ ≥ emin + p − 1`, and `B₁ ≤ 2^e₂·M` | `Eft.div_eq` | `Mpfx/Eft.lean` |
 | `fma` (`eft_fma`, ErrFma) rounds to odd for `x ∈ F₁`, `y ∈ F₂`, `z ∈ F₃` with `F₁ ⊗ F₂`'s exponent at least `F`'s and `B₁B₂ + B₃` within `F`'s bound | `Eft.fma_eq`; `RoundsFinite.sub_mem_of_near`, `RoundsFinite.mul_sub_mem` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Error.lean` |
-| `addOverflow`, `subOverflow` (on `two_sum` overflow, `add` at half scale, then double) are `rnd .toOdd`, overflow included, for `x, y ∈ F` with `F`'s largest value odd, `O` special, and `emin + p + 1 ≤ cexp M` (`p ≥ 2`) | `Eft.addOverflow_eq`, `Eft.subOverflow_eq`; `RoundsFinite.toOdd_two_mul`, `half_mem` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Error.lean` |
+| `addOverflow`, `subOverflow` (on `two_sum` overflow, `add` at half scale, then double) are `rnd .toOdd`, overflow included, for `x, y ∈ F` with `F`'s largest value odd, `O` special, and `emin + p + 1 ≤ cexp M` (`p ≥ 2`) | `Eft.addOverflow_eq`, `Eft.subOverflow_eq`; `RoundsFinite.toOdd_two_mul`, `mul_half_mem` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Error.lean` |
 | `add3` (two `distill3` passes) rounds to odd for `x ∈ F₁`, `y ∈ F₂`, `z ∈ F₃` with `B₁ + B₂ + B₃` below `F`'s bound (`p ≥ 2`) | `Eft.add3_eq`; `RoundsFinite.isFaithfulRound_of_near`, `abs_le_two_mul_of_add_not_mem` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Error.lean` |
-| `mul` (`two_prod` by FMA) rounds to odd for `x ∈ F₁`, `y ∈ F₂` with `F₁ ⊗ F₂` within `F`'s bound and its exponent at least `F`'s | `Eft.mul_eq`; `RoundsFinite.sign_eq` | `Mpfx/Eft.lean`, `Mpfx/Rounding/Error.lean` |
 
-Remaining operations and their edge cases are in
-[`docs/agents/EFT_PLAN.md`](docs/agents/EFT_PLAN.md).
+Open items (add4, overflow beyond `add`/`sub`) are in
+[`docs/agents/TODO.md`](docs/agents/TODO.md).
 
 ## FPy
 
@@ -309,7 +311,7 @@ standard axioms.
 | `Mpfx/Rounding/Basic.lean` | Consequences of the spec: sign symmetry, uniqueness, faithfulness. |
 | `Mpfx/Rounding/Restrict.lean` | Restrict/lift between bounded and unbounded rounding. |
 | `Mpfx/Rounding/Parity.lean` | Adjacent values alternate in parity; for `p ≠ 1`, a neighbour's parity is its significand's. |
-| `Mpfx/Rounding/Monotone.lean` | Rounding is monotone in every mode (`RoundsFinite.mono`). |
+| `Mpfx/Rounding/Monotone.lean` | Rounding is monotone in every mode (`RoundsFinite.mono`); no overflow within a bound value (`not_overflows_of_boundOK`). |
 | `Mpfx/Rounding/Op.lean`, `Op/` | The rounding function `rnd` and the bridge `rnd_iff_rounds`. |
 | `Mpfx/Rounding/Special.lean` | `maxFinite` and the standard maps: `SpecialMap.exact`/`saturate`/`toNaN`, `OverflowMap.ieee`/`saturate`/`toNaN`. |
 | `Mpfx/Rounding/Ulp.lean` | `ulp`, `rndDown`/`rndUp`/`midp`, nearest rounding around the midpoint. |

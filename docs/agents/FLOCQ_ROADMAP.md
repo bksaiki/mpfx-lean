@@ -136,13 +136,13 @@ is what exact-arithmetic (EFT) work needs:
 | `sterbenz` (`Sterbenz.v:154`)      | `y/2 ≤ x ≤ 2y → x - y ∈ F` — **done** (`sub_mem_of_le_two_mul`) |
 | `generic_format_plus`              | sum of two F-values with bounded exponents is in F     |
 | `plus_error` (`Plus_error.v:119`)  | the rounding error of `+` is itself representable — **done** (`RoundsFinite.add_sub_mem`) |
-| `mult_error_FLX` / `_FLT`          | same for `×`                                          |
+| `mult_error_FLX` / `_FLT`          | same for `×` — `_FLT` **done** (`RoundsFinite.mul_sub_mem`, weaker hypothesis); FLX open |
 | `div_error_FLX`, `sqrt_error_FLX_N`| same for `/`, `√`                                     |
 | `format_REM` (`Div_sqrt_error.v`)  | the IEEE remainder is exact                            |
 
 `Prop/Relative.v` additionally has the full relative-error theory
 (`relative_error_N_FLX`, `u_ro`, and the FLT variants) — the standard
-`|rnd x - x| ≤ u|x|` bounds.
+`|rnd x - x| ≤ u|x|` bounds. Nearest, normal range: **done** (`RoundsFinite.abs_sub_le_mul`).
 
 ## 8. Range-restricted containment — `Generic_fmt.v:2200`
 

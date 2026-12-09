@@ -5,7 +5,7 @@ import Mpfx.Rounding.Ulp
 # Adjacent values
 
 `nextUp` and `nextDown` are IEEE 754's `nextUp` and `nextDown`: the values of `F`
-adjacent to `y` above and below. Each rounds the point half a step past `y`, which
+adjacent to `y ∈ F` above and below. Each rounds the point half a step past `y`, which
 lies strictly between `y` and its neighbour. Off the grid, the round-down and the
 round-up are adjacent (`nextUp_rndDown`, `nextDown_rndUp`) and of opposite parity
 (`isOdd_rndUp_iff`).
@@ -13,11 +13,11 @@ round-up are adjacent (`nextUp_rndDown`, `nextDown_rndUp`) and of opposite parit
 
 namespace Mpfx
 
-/-- The value of `F` above `y` (IEEE `nextUp`). -/
+/-- The value of `F` after `y ∈ F` (IEEE `nextUp`). -/
 noncomputable def nextUp (F : FiniteFormat) (y : ℝ) : Dyadic :=
   rndUp F (y + ulp F y / 2)
 
-/-- The value of `F` below `y` (IEEE `nextDown`). -/
+/-- The value of `F` before `y ∈ F` (IEEE `nextDown`). -/
 noncomputable def nextDown (F : FiniteFormat) (y : ℝ) : Dyadic :=
   rndDown F (y - ulp F y / 2)
 
@@ -62,6 +62,19 @@ private theorem canonicalExp_le_add_one {F : FiniteFormat} {x y : ℝ} (hx : x �
   have := (Int.lt_zpow_iff_log_lt one_lt_two (abs_pos.mpr hy)).mp (by exact_mod_cast hlt)
   omega
 
+/-- Without a minimum quantum, a positive value rounds down to a positive value. -/
+theorem rndDown_pos_of_exp_bot {F : FiniteFormat} (hexp : F.exp = ⊥) {x : ℝ} (hx : 0 < x) :
+    0 < (rndDown F x : ℝ) := by
+  obtain ⟨p, hp⟩ : ∃ p : ℕ, F.p = p := by
+    cases hp : F.p using ENat.recTopCoe with
+    | top => exact (F.finite.elim (· hp) (· hexp)).elim
+    | coe p => exact ⟨p, rfl⟩
+  have := F.p_pos hp
+  refine rndDown_pos_of_isAboveQuantum F hx ?_
+  change F.canonicalExp x ≤ Int.log 2 |x|
+  rw [canonicalExp_expBot hp hexp hx.ne']
+  omega
+
 /-- Off the grid, the step at the round-down is positive and at most twice `x`'s. -/
 private theorem ulp_rndDown {F : FiniteFormat} {x : ℝ} (hx : (rndDown F x : ℝ) < x) :
     0 < ulp F (rndDown F x) ∧ ulp F (rndDown F x) ≤ 2 * ulp F x := by
@@ -73,17 +86,7 @@ private theorem ulp_rndDown {F : FiniteFormat} {x : ℝ} (hx : (rndDown F x : �
     obtain ⟨e, he⟩ : ∃ e : ℤ, F.exp = (e : QExp) := by
       cases hexp : F.exp using QExp.recBotCoe with
       | coe e => exact ⟨e, rfl⟩
-      | bot =>
-        have hxpos : 0 < x := by rw [hd] at hx; exact hx
-        obtain ⟨p, hp⟩ : ∃ p : ℕ, F.p = p := by
-          cases hp : F.p using ENat.recTopCoe with
-          | top => exact (F.finite.elim (· hp) (· hexp)).elim
-          | coe p => exact ⟨p, rfl⟩
-        have := F.p_pos hp
-        have hq : F.IsAboveQuantum x := by
-          change F.canonicalExp x ≤ Int.log 2 |x|
-          rw [canonicalExp_expBot hp hexp hx0]; omega
-        exact absurd hd (rndDown_pos_of_isAboveQuantum F hxpos hq).ne'
+      | bot => exact absurd hd (rndDown_pos_of_exp_bot hexp (by rwa [hd] at hx)).ne'
     rw [hd, ulp_eq_zpow_of F (by simp [he]), canonicalExp_zero F he]
     refine ⟨zpow_pos two_pos _, ?_⟩
     rw [← zpow_one_add₀ two_ne_zero]

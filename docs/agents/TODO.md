@@ -285,6 +285,25 @@ Each stands until its reopen condition holds.
 - **`specials : Set Special`**, not two `Bool`s. Reopen if a computable `rnd`
   or `decide`-based tests are wanted.
 
+## Open: EFT engine (`Mpfx/Eft.lean`)
+
+- [ ] **add4**: three distillation passes; unknown whether `a[0]` is faithful. Simulation
+      (900k random cases, `p = 2..4`) found no failure; add3's method should apply.
+- [ ] **Overflow** beyond `add`/`sub` (`addOverflow`, `subOverflow`): the C++ release build
+      saturates to `±maxFinite`, debug builds assert. `addOverflow`/`subOverflow` are not in
+      the C++ yet.
+- [ ] The `sqrt` and `div` side conditions are sufficient, not tight.
+- C++ edge cases found by simulation, outside the proved conditions:
+  - `h = ±0` with `l ≠ 0` of the opposite sign makes `round_finalize` compute `0 − 1`, a NaN
+    pattern; it does not arise under the proved side conditions.
+  - `fma` can overflow spuriously when only `|xy| ≤ M` and `|xy + z| ≤ M`: `p = 4`, `M = 30`,
+    `x = −24`, `y = −9/8`, `z = −30` gives `−∞` for `xy + z = −3`. `fma_eq` assumes
+    `|xy| + |z| ≤ M`.
+  - `add3` with `|x| + |y| + |z| = M` can overflow: `p = 3`, `M = 14`, `−10 − 1 − 3`.
+    `add3_eq` assumes `< M`.
+  - With `M` even, `add` and `addOverflow` fail for `M < |x + y| < M + ½ulp(M)`, which
+    round-to-odd overflows; hence `M` odd.
+
 ## Documented non-theorems / possible extensions
 
 - `rndRNA_RNA` is **not** correct double rounding — RNA→RNA double rounding can fail at
